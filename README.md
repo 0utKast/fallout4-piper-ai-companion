@@ -1,0 +1,130 @@
+# Fallout 4 & VR — Piper Wright (*Publick Occurrences*): All Local Generative AI & Voice Companion Expansion
+
+### Expansión de Compañera con IA Generativa, Voz 3D/2D y Sentidos de Mundo Vivo 100% Local (Ediciones en Inglés y Español)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT%20%28Open%20Permissions%29-brightgreen.svg)](LICENSE)
+[![Version: v2.0.33](https://img.shields.io/badge/Version-v2.0.33-blue.svg)](https://www.nexusmods.com/fallout4/mods/110997)
+[![Fallout 4 Compatibility](https://img.shields.io/badge/Fallout%204-1.10.163%20%2B%20Next--Gen%2FAE%20%2B%20VR-blue.svg)](#universal-compatibility)
+[![100% Local AI](https://img.shields.io/badge/AI%20%26%20Voice-100%25%20Local%20%28Zero%20Cloud%20%2F%20%240%20Cost%29-orange.svg)](#quick-installation)
+[![Zero F4SE / Zero CC](https://img.shields.io/badge/Dependencies-Zero%20F4SE%20%2F%20Zero%20CC-success.svg)](#universal-compatibility)
+
+> **🌍 Language Navigation / Navegación de Idioma:**
+> - 🇺🇸 **[English Documentation (Features, Architecture & Installation)](#english-documentation)**
+> - 🇪🇸 **[Documentación en Español (Características, Arquitectura e Instalación)](#documentación-en-español)**
+> - 📦 **[Download on Nexus Mods (Fallout 4 Mod #110997)](https://www.nexusmods.com/fallout4/mods/110997)**
+> - 🌐 **[Official Hub & Releases / Portal Oficial — 0utkast.github.io](https://0utkast.github.io/)**
+
+---
+
+<a name="english-documentation"></a>
+# 🇺🇸 English Documentation
+
+## 1. Overview
+**Piper Wright (*Publick Occurrences*) — All Local Generative AI & Voice Companion Expansion** expands vanilla **Piper Wright** in **Fallout 4** and **Fallout 4 VR** with **real-time 100% local generative AI dialogue, clause-streamed 3D `.fuz`/`.lip` + 2D voice synthesis, microphone STT input, Active Quest & Wiki awareness, 4-slot squad companion perception, and living Commonwealth world senses**, while preserving **100% of her original vanilla quests, affinity scenes, combat barks, and appearance mods untouched**.
+
+---
+
+## 2. Key Features (`v2.0.33`)
+
+1. **100% Non-Invasive Vanilla Piper Integration (`PiperCompanionAI.esp`):**
+   - Attaches a lightweight background telemetry quest (`PiperCompanionSensorScript`) and `PiperVoiceDriverScript` to vanilla Piper (`0x00002F1F` in `Fallout4.esm`) **without touching her base `NPC_` (`0x00002F1E`) or `ACHR` records**.
+   - **Zero conflicts** with Piper appearance overhauls, outfit replacers, vanilla quests (*Story of the Century*, *In Sheep's Clothing*), or affinity scenes.
+2. **True 3D In-Game `.fuz` Clause Streaming & Lip-Sync Modes (`v2.0.31+`):**
+   - Real-time clause streaming from local LLM to TTS to 4 rotating in-game `.fuz` slots (`lip_sync.py`), supporting selectable lip-sync modes (`non_combat`, `chat_only` default, or `waveform` fastest) as well as 2D audio fallback.
+   - Pre-cached neural combat/ambient voice barks (`0.00s` latency) bundled in `PiperCompanionAI - Main.ba2`.
+3. **Granular Enemy Identification for Vanilla & Modded NPCs (`v2.0.33`):**
+   - `PiperCompanionSensorScript.psc` probes **13 vanilla Fallout 4 enemy and political factions**, Power Armor status (`IsInPowerArmor`), and equipped weapons on nearby enemies, combat events, and kills.
+   - `fo4_resolver.py` extracts `SHRT` short names and resolves **3-pass `TPLT` template inheritance** across installed load-order plugins, combined with a multi-layer label fallback (*Name/Template -> Faction -> Non-Human Race -> Power Armor / Weapon -> hostile enemy*) so Piper never calls modded `HumanRace` enemies `"Human"`.
+4. **Active Quest, Step & Location-Convergence Awareness (`quest_awareness.py` + `quest_db.json`):**
+   - Tracks active Pip-Boy quests, stages, objectives, and dynamic `<Alias=...>` targets across **all 274 playable Vanilla + DLC quests** AND **modded quests** (`Sim Settlements 2`, `Heather Casdin`, `Companion Ivy`, etc.).
+   - Optional live lookup against the **Sim Settlements 2 Wiki** and **Fallout Wiki** with instant `0.00s` *"Checking my notes"* voice filler and local SQLite caching.
+5. **4-Slot Squad Companion Perception & Deep Lore Studio:**
+   - Tracks up to 4 simultaneous squad companions (`Heather Casdin`, `Companion Ivy`, `Jake` from *Sim Settlements 2*, `Lucy MacLean`, plus vanilla companions) and perceives their live HP, bleedout, targets, weapons, Power Armor, stealth, and actions.
+   - Built-in scrollable **Character, Lore & Prompt Studio** (`edit_piper_lore.py`) + **Persistent SQLite Lore RAG** (`lore_rag.py`) + **Movable In-Game Pip-Boy Comms HUD (`F8` / Favorites)** + local CPU microphone STT (`faster-whisper`).
+6. **Ethical Open-Source Voice Policy:**
+   - All vanilla Fallout 4 quests and dialogue keep Piper's original official audio untouched.
+   - New generative AI conversations use our custom open-source **`piper_blend`** profile (`55% af_nicole + 30% af_sarah + 15% af_heart`) via **Kokoro-ONNX (Apache 2.0)**, or any local TTS loaded in **KoboldCpp** (`audio.cpp` / `Qwen3-TTS`). Zero unauthorized voice clones are used or distributed.
+
+---
+
+## 3. Two 100% Independent Standalone Editions Included
+
+| Folder | Edition | Voice Profile | `.esp`/`.ba2` Plugin | Bridge Launcher |
+| :--- | :--- | :--- | :--- | :--- |
+| **[`english_edition/`](english_edition/)** | **100% Pure English Edition** | `piper_blend` (`en-us`) | English Menus & Voice Driver | `start_piper_bridge.py` |
+| **[`spanish_edition/`](spanish_edition/)** | **100% Pure Spanish Edition** | `piper_blend` (`es`, `70% ef_dora + 30% af_nicole`) | Menús e Integración en Español | `iniciar_piper_bridge.py` |
+
+---
+
+## 4. System Architecture
+
+```mermaid
+flowchart LR
+    subgraph FO4["Fallout 4 / VR Engine (No F4SE Required)"]
+        ESP["PiperCompanionAI.esp + .ba2\n• Non-Invasive Quest & Sensor\n• PiperCompanionSensorScript\n• 4x 3D .fuz Voice Driver"]
+        LOG["Papyrus User Log\nPiperCompanionBridge.0.log"]
+        ESP -->|"Event + Combat + Quest Telemetry"| LOG
+    end
+
+    subgraph BRIDGE["Local Python AI Bridge (Ollama / KoboldCpp + Local TTS/STT)"]
+        SRV["server.py + fo4_resolver.py\n(SHRT + 3-Pass TPLT + Load-Order Scan)"]
+        QST["quest_awareness.py + lore_rag.py\n(Vanilla/DLC/Mod Quests + SQLite RAG)"]
+        DEC["decide.py -> Ollama / KoboldCpp\nClause-by-Clause Streaming"]
+        TTS["voice_local.py + lip_sync.py\n(Kokoro-ONNX / KoboldCpp TTS -> 3D .fuz)"]
+        HUD["hud_subtitle.py + stt_local.py\n(F8 Pip-Boy HUD + Mic PTT/VAD)"]
+    end
+
+    LOG --> SRV
+    HUD --> SRV
+    SRV --> QST
+    QST --> DEC
+    DEC --> TTS
+    TTS -->|".fuz / .lip + Subtitles"| FO4
+    DEC --> HUD
+```
+
+---
+
+<a name="quick-installation"></a>
+## 5. Quick Installation (English Edition)
+
+1. **Install Plugin:** Copy `PiperCompanionAI.esp` and `PiperCompanionAI - Main.ba2` from [`english_edition/build_out/`](english_edition/build_out/) into `Fallout 4\Data` (or install the release ZIP with MO2 / Vortex) and enable `PiperCompanionAI.esp`.
+2. **Choose Local AI Backend (100% Offline & Free):**
+   - **Option A — [Ollama](https://ollama.com/):** Run `ollama pull qwen2.5:3b` (plus `pip install -r requirements.txt` and [eSpeak NG](https://github.com/espeak-ng/espeak-ng/releases) if using Kokoro-ONNX).
+   - **Option B — [KoboldCpp](https://github.com/LostRuins/koboldcpp):** Start KoboldCpp on `http://127.0.0.1:5001` (with optional `audio.cpp` TTS enabled). Leaving `llm_backend = auto` and `tts_backend = auto` in `companion.ini` connects automatically.
+3. **Start the Bridge:**
+   ```powershell
+   python english_edition/start_piper_bridge.py
+   ```
+   - Automatically configures `Fallout4Custom.ini` / `Fallout4Prefs.ini` (including MO2 profile detection), downloads Kokoro-ONNX (~85 MB) if needed, and opens the **`F8` Pip-Boy Comms HUD**.
+   - Load your game, travel with vanilla Piper, and press **`F8`** (or speak via mic PTT/VAD)!
+
+---
+---
+
+<a name="documentación-en-español"></a>
+# 🇪🇸 Documentación en Español
+
+## 1. Descripción General
+**Piper Wright (*Publick Occurrences*) — Expansión de Compañera con IA Generativa y Voz 100% Local** amplía a la **Piper Wright** original de **Fallout 4** y **Fallout 4 VR** con **diálogo de IA generativa en tiempo real, síntesis de voz 3D `.fuz`/`.lip` y 2D cláusula a cláusula, micrófono local (`faster-whisper`), conciencia de misiones activas y wikis, percepción de escuadrón (4 compañeros) y sentidos completos del mundo vivo**, manteniendo **100% intactas todas sus misiones originales, escenas de afinidad y mods de apariencia**.
+
+## 2. Novedades Clave (`v2.0.33`)
+- **Identificación granular de enemigos (`v2.0.33`):** `PiperCompanionSensorScript.psc` consulta **13 facciones hostiles/políticas del juego base**, estado de servoarmadura (`IsInPowerArmor`) y arma equipada; `fo4_resolver.py` añade extracción `SHRT` y **herencia `TPLT` en 3 pasadas** sobre los plugins instalados para identificar enemigos de mods basados en `HumanRace` sin llamarlos nunca `"Humano"`.
+- **Streaming 3D `.fuz`/`.lip` ultrarrápido (`v2.0.31+`):** Selector de modo de lip-sync (`non_combat`, `chat_only` por defecto o `waveform`) con streaming de cláusulas entre LLM y TTS.
+- **Integración 100% no invasiva (`PiperCompanionAI.esp`):** Cero ediciones sobre el `NPC_` o `ACHR` base de Piper; cero dependencias de `F4SE` o Creation Club.
+- **Conciencia de 274 misiones + mods (`Sim Settlements 2`, `Heather Casdin`, `Companion Ivy`, `Lucy MacLean`)** y consulta en vivo opcional a wikis con frase instantánea (`0.00s`).
+- **Dos ediciones autónomas incluidas:** [`spanish_edition/`](spanish_edition/) (`iniciar_piper_bridge.py`, voz `piper_blend` en español) y [`english_edition/`](english_edition/) (`start_piper_bridge.py`, voz `piper_blend` en inglés).
+
+## 3. Instalación Rápida (Edición en Español)
+1. Copia `PiperCompanionAI.esp` y `PiperCompanionAI - Main.ba2` desde [`spanish_edition/build_out/`](spanish_edition/build_out/) en tu carpeta `Fallout 4\Data` (o instala el `.zip` oficial de Releases / Nexus Mods con MO2 o Vortex) y activa el plugin.
+2. Elige motor local: **[Ollama](https://ollama.com/)** (`ollama pull qwen2.5:3b`) **o** **[KoboldCpp](https://github.com/LostRuins/koboldcpp)** en `http://127.0.0.1:5001`.
+3. Ejecuta `python spanish_edition/iniciar_piper_bridge.py`, recluta a Piper en Diamond City como siempre y pulsa **`F8`** o usa el micrófono dentro del juego.
+
+---
+
+<a name="universal-compatibility"></a>
+## 📜 Open Modding Policy, Universal Compatibility & Credits
+- **100% Open Permissions (MIT License):** Free to study, modify, translate, and redistribute with attribution.
+- **Universal Fallout 4 Compatibility:** Compiled with `HEDR v1.0` and `BA2 Version 1` (`GNRL v1`), zero F4SE and zero Creation Club dependencies — compatible out of the box with **`1.10.163`**, **`1.10.980+` (Next-Gen / AE)**, and **Fallout 4 VR**.
+- **Hub & Releases:** [0utkast.github.io](https://0utkast.github.io/) | [Nexus Mods (#110997)](https://www.nexusmods.com/fallout4/mods/110997)
+- **Full Attribution:** See **[CREDITS.md](CREDITS.md)** for full credits to **Bagomojo (`rdr2-companion`)**, **Kokoro-ONNX / Kokoro-82M**, **Ollama / Qwen2.5**, **KoboldCpp**, **faster-whisper**, **eSpeak NG**, and **Bethesda Game Studios**.

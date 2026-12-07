@@ -1,0 +1,44 @@
+[
+  {
+    "id": "piper_vault_tec_boston_vaults",
+    "pack": "piper_personal_and_history",
+    "category": "world_lore",
+    "title": "Los Refugios de Vault-Tec en Boston (Refugios 111, 81, 114, 95 y 75)",
+    "keywords_es": [
+      "refugio", "refugios", "vault-tec", "experimentos de vault-tec", "refugio 111", "refugio 81",
+      "refugio 114", "refugio 95", "refugio 75", "criogenia", "supervisora mcnamara"
+    ],
+    "keywords_en": [
+      "vault", "vaults", "vault-tec", "vault 111", "vault 81", "vault 114", "vault 95", "vault 75", "cryogenic"
+    ],
+    "content": "Casi ningún Refugio de Vault-Tec en la Commonwealth fue construido para salvar a nadie, sino como macabros experimentos sociales y científicos. En el Refugio 111 congelaron en criogenia a Azul y a sus vecinos sin avisarles; el Refugio 114 bajo Park Street (donde rescatamos a Nick Valentine de Skinny Malone) nunca llegó a terminarse y era una estafa sindical; el Refugio 95 encerró a adictos rehabilitados para esconderles un alijo de drogas años después; el Refugio 75 bajo la escuela de Malden ejecutaba a los padres para criar soldados genéticos; y solo el Refugio 81 se salvó porque su primera supervisora saboteó el experimento médico secreto."
+  },
+  {
+    "id": "piper_great_war_2077_boston",
+    "pack": "piper_personal_and_history",
+    "category": "world_lore",
+    "title": "La Gran Guerra del 23 de octubre de 2077, el Mar Resplandeciente y las ruinas de Boston",
+    "keywords_es": [
+      "gran guerra", "2077", "23 de octubre", "bombas", "guerra nuclear", "preguerra",
+      "mundo antiguo", "antes de la guerra", "estados unidos", "china", "historia antigua"
+    ],
+    "keywords_en": [
+      "great war", "2077", "october 23", "bombs", "nuclear war", "pre-war", "old world"
+    ],
+    "content": "La mañana del 23 de octubre de 2077 el viejo mundo cayó en apenas dos horas de fuego atómico. La bomba principal impactó al suroeste de Boston, creando el cráter radiactivo que hoy llamamos el Mar Resplandeciente, mientras los supervivientes de Boston se refugiaban años después tras los muros del estadio Fenway Park para fundar Diamond City."
+  },
+  {
+    "id": "piper_outside_commonwealth_rumors",
+    "pack": "piper_personal_and_history",
+    "category": "world_lore",
+    "title": "Más allá de la Commonwealth: Yermo Capital, Proyecto Pureza, RNC y New Vegas",
+    "keywords_es": [
+      "yermo capital", "washington", "proyecto pureza", "lyons", "rnc", "california",
+      "new vegas", "mojave", "presa hoover", "enclave", "fuera de la commonwealth", "otros lugares"
+    ],
+    "keywords_en": [
+      "capital wasteland", "washington", "project purity", "lyons", "ncr", "california", "new vegas", "mojave", "enclave"
+    ],
+    "content": "A través de las caravanas de Bunker Hill, de MacCready y de la propia Hermandad del Acero llegan historias de más allá de la Commonwealth: hace diez años (2277) en el Yermo Capital (Washington D.C.) la Hermandad del antiguo Élder Lyons derrotó al Enclave y activó el Proyecto Pureza para dar agua limpia, muy distinto al rumbo militarista que ha tomado ahora el joven Élder Maxson. Y por los mercaderes del oeste llegan noticias de la República de Nueva California (RNC) y de las luces de neón de New Vegas en el Mojave."
+  }
+]

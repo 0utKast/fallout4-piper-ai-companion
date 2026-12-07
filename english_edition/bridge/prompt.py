@@ -1,0 +1,1118 @@
+"""Builds context-rich English system and user messages for Piper Wright with Progressive Story & Affinity Tracking, Pinpoint Landmark Location Awareness, 2nd-Person Companion/Enemy Addressing, Custom Trait Sliders, and Multi-Turn RAG."""
+
+import random
+import re
+from pathlib import Path
+
+import personas
+from lore_rag import get_active_persona_text, get_lore_rag
+
+HERE = Path(__file__).parent
+RULES = HERE / "prompts" / "rules.md"
+
+_LOCATION_QUESTION_WORDS = (
+    "where",
+    "place",
+    "location",
+    "here",
+    "outside",
+    "near",
+    "nearby",
+    "street",
+    "building",
+    "area",
+    "landmark",
+    "neighborhood",
+    "town",
+    "city",
+    "diamond",
+    "sanctuary",
+    "commonwealth",
+    "goodneighbor",
+    "jamaica",
+    "lexington",
+    "concord",
+    "quincy",
+    "bunker",
+    "castle",
+    "vault",
+    "far harbor",
+    "nuka",
+    "around",
+    "see",
+    "dark",
+    "weather",
+    "fog",
+    "rain",
+)
+
+STORY_MILESTONE_LABELS_EN = {
+    "min_concord": "Rescued Preston Garvey and the Quincy survivors at Concord",
+    "nick_rescued": "Rescued Detective Nick Valentine from Skinny Malone in Vault 114",
+    "kellogg_dead": "Tracked down and eliminated Institute mercenary Conrad Kellogg at Fort Hagen",
+    "prydwen_arrived": "Witnessed the Brotherhood of Steel airship Prydwen arrive over the Commonwealth",
+    "memory_den": "Explored Kellogg's cybernetic memories with Dr. Amari at the Memory Den in Goodneighbor",
+    "virgil_found": "Crossed the radioactive Glowing Sea and found runaway Institute scientist Dr. Brian Virgil",
+    "courser_chip": "Hunted down the Institute Courser at Greenetech Genetics and recovered the Courser Chip",
+    "breached_institute": "Built the Signal Interceptor, teleported inside the Institute, and discovered 'Father' is Blue's grown-up son Shaun",
+    "castle_retaken": "Retook The Castle from the Mirelurk Queen with the Minutemen",
+    "joined_railroad": "Made contact with Desdemona and the Railroad beneath Old North Church",
+    "joined_bos": "Boarded the Prydwen and met Elder Maxson's Brotherhood of Steel",
+    "danse_synth": "Uncovered the shocking truth that Paladin Danse is listed as a synth",
+    "institute_destroyed": "Destroyed the Institute in 'The Nuclear Option'—the biggest front-page headline in Publick Occurrences history",
+    "institute_wins": "The Institute took control of the Commonwealth—prompting Piper's somber article 'Fear the Future?'",
+}
+
+_REPORTER_KEYWORDS = (
+    "reporter",
+    "journalist",
+    "publick occurrences",
+    "newspaper",
+    "journalism",
+    "periodista",
+    "reportera",
+)
+
+_LOCKPICK_ANGLES_EN = (
+    "tease their nimble wrist work with that bobby pin without repeating your last lockpick line",
+    "wonder aloud what kind of pre-war secret or stash is hiding behind that freshly popped lock",
+    "make a playful Diamond City breaking-and-entering quip about how smoothly those tumblers clicked",
+    "hope aloud that the container actually holds decent salvage instead of a pre-war fork and two caps",
+    "joke about keeping lookout while they crack locks faster than Danny Sullivan opens gates",
+    "compliment the clean click of that lock opening with dry Boston street wit",
+)
+
+_HACK_ANGLES_EN = (
+    "react with investigative curiosity about what pre-war emails or shady secrets are on that terminal",
+    "compliment their knack for bypassing RobCo passwords without getting locked out",
+    "make a dry remark about snooping through someone else's glowing green screen",
+    "joke that you'd hire them as Publick Occurrences' head technical researcher after cracking that terminal",
+)
+
+
+_INTERROGATIVE_STARTS_EN = (
+    "where",
+    "what",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "how",
+    "when",
+    "which",
+    "can ",
+    "could ",
+    "do ",
+    "does ",
+    "did ",
+    "is ",
+    "are ",
+    "will ",
+    "would ",
+    "should ",
+    "tell me",
+    "have you",
+)
+
+_NON_PLACE_WORDS_EN = {
+    "not",
+    "combat",
+    "danger",
+    "trouble",
+    "love",
+    "agreement",
+    "hurry",
+    "rush",
+    "stealth",
+    "war",
+    "good shape",
+    "bad shape",
+    "peace",
+    "luck",
+    "charge",
+    "progress",
+    "motion",
+    "time",
+    "a hurry",
+    "a rush",
+    "a fight",
+    "a firefight",
+    "the dark",
+    "power armor",
+}
+
+
+def _smart_location_title(loc_str: str) -> str:
+    minor = {"of", "the", "at", "in", "on", "near", "by", "and", "to"}
+    words = loc_str.split()
+    out: list[str] = []
+    for idx, w in enumerate(words):
+        if any(c.isupper() for c in w):
+            out.append(w)
+        elif idx > 0 and w.lower() in minor:
+            out.append(w.lower())
+        else:
+            out.append(w.capitalize())
+    return " ".join(out)
+
+
+def extract_player_location_override(player_text: str) -> str:
+    """Extracts an explicit declarative location statement/correction from player chat (never from questions)."""
+    raw = (player_text or "").strip()
+    if not raw or "?" in raw:
+        return ""
+    low_lead = raw.lower().lstrip()
+    if low_lead.startswith(_INTERROGATIVE_STARTS_EN):
+        return ""
+
+    patterns = (
+        r"(?:^|[.!?;]\s*)(?:no[,\s]+)?we(?:'re|\s+are)\s+not\s+(?:in|at|near|outside|inside)\s+[^.,;!?]+[,;.\s]+(?:we(?:'re|\s+are)\s+)?(?:in|at|outside|near|inside)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9'’\-\s]{1,42})",
+        r"^(?:no[,\s]+|actually[,\s]+|listen[,\s]+|hey[,\s]+|piper[,\s]+)*(?:we(?:'re|\s+are)|i(?:'m|\s+am)|this\s+is)\s+(?:right\s+now\s+|currently\s+|actually\s+|standing\s+|still\s+)?(?:in|at|outside|near|inside)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9'’\-\s]{1,42})",
+    )
+    cand = ""
+    for pat in patterns:
+        m = re.search(pat, raw, flags=re.IGNORECASE)
+        if m:
+            cand = m.group(1).strip()
+            break
+    if not cand:
+        return ""
+
+    cand = re.split(r"[.!?\n;]+", cand)[0].strip()
+    cand = re.sub(
+        r"(?:,\s*|\s+)(?:right\s+now|currently|again|piper|blue|scott|actually|now|man|girl|pal)\b.*$",
+        "",
+        cand,
+        flags=re.IGNORECASE,
+    ).strip(" ,.;:'\"")
+    if not cand or len(cand) < 2 or len(cand.split()) > 5:
+        return ""
+    if cand.lower() in _NON_PLACE_WORDS_EN or any(w in cand.lower().split() for w in ("not", "combat", "trouble", "danger", "fight")):
+        return ""
+    return _smart_location_title(cand)
+
+
+def _norm_question_tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{2,}", (text or "").lower()) if len(w) >= 2}
+
+
+def _is_question_like(text: str) -> bool:
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if "?" in raw:
+        return True
+    s = re.sub(r"\s+", " ", raw.lower())
+    return s.startswith(_INTERROGATIVE_STARTS_EN)
+
+
+def _questions_are_duplicates(q1: str, q2: str) -> bool:
+    if not (_is_question_like(q1) and _is_question_like(q2)):
+        return False
+    s1 = re.sub(r"\s+", " ", (q1 or "").strip().lower().rstrip("?.!"))
+    s2 = re.sub(r"\s+", " ", (q2 or "").strip().lower().rstrip("?.!"))
+    if not s1 or not s2:
+        return False
+    if s1 == s2:
+        return True
+    t1, t2 = _norm_question_tokens(s1), _norm_question_tokens(s2)
+    if not t1 or not t2:
+        return False
+    overlap = len(t1 & t2) / max(1, min(len(t1), len(t2)))
+    return overlap >= 0.75 and abs(len(t1) - len(t2)) <= 3
+
+
+def persona_text() -> str:
+    text = get_active_persona_text()
+    if not text:
+        src = personas.current()["dir"] / "persona.md"
+        if src.is_file():
+            text = src.read_text(encoding="utf-8")
+    text = re.sub(r"## Notes\b.*?(?=\n## |\Z)", "", text, flags=re.S).rstrip()
+    p_name = personas.player_name()
+    if p_name.strip().lower() not in ("", "blue"):
+        text = re.sub(r"\bBlue\b", p_name, text)
+    return text
+
+
+def is_reporter_persona() -> bool:
+    try:
+        cfg = personas.current()
+        if int(cfg.get("persona_journalism", 6)) <= 1:
+            return False
+        low = persona_text().lower()
+        return any(k in low for k in _REPORTER_KEYWORDS)
+    except Exception:
+        return True
+
+
+def _build_trait_directives(cfg: dict, p_name: str) -> str:
+    sarcasm = int(cfg.get("persona_sarcasm", 6))
+    warmth = int(cfg.get("persona_warmth", 7))
+    journalism = int(cfg.get("persona_journalism", 6))
+    aggression = int(cfg.get("persona_aggression", 6))
+    nick_freq = str(cfg.get("nickname_frequency", "normal")).strip().lower()
+    reply_len = str(cfg.get("reply_length", "balanced")).strip().lower()
+    first_max_words = int(cfg.get("first_sentence_max_words", 0) or 0)
+    ignore_repeats = bool(cfg.get("ignore_repeat_questions", True))
+
+    trait_lines: list[str] = []
+
+    if nick_freq == "never":
+        trait_lines.append(
+            f"- Nickname Usage: Do NOT call the player 'Blue' or overuse nicknames; speak to them naturally without pet names (use '{p_name}' only if strictly needed for clarity)."
+        )
+    elif nick_freq == "rare":
+        trait_lines.append(
+            f"- Nickname Usage: Use '{p_name}' sparingly—only once in a while for warmth, leaving most sentences without a nickname."
+        )
+    elif nick_freq == "frequent":
+        trait_lines.append(
+            f"- Nickname Usage: Affectionately address the Sole Survivor as '{p_name}' frequently."
+        )
+    else:
+        trait_lines.append(
+            f"- Nickname Usage: Address the Sole Survivor as '{p_name}' naturally and warmly (not in every single sentence)."
+        )
+
+    if sarcasm <= 2:
+        trait_lines.append("- Wit & Sarcasm (Low): Speak earnestly, sincerely, and straightforwardly; avoid snark or teasing.")
+    elif sarcasm >= 8:
+        trait_lines.append("- Wit & Sarcasm (High): Lean into razor-sharp Boston snark, playful teasing, and dry, punchy comebacks.")
+    else:
+        trait_lines.append("- Wit & Sarcasm (Balanced): Blend natural dry Boston humor and street smarts without overdoing snark.")
+
+    if warmth <= 2:
+        trait_lines.append("- Warmth & Openness (Guarded): Keep a tough, pragmatic, street-hardened demeanor; avoid sentimental phrasing.")
+    elif warmth >= 8:
+        trait_lines.append("- Warmth & Openness (Deeply Caring): Be openly affectionate, protective, loyal, and emotionally supportive.")
+    else:
+        trait_lines.append("- Warmth & Openness (Warm Partner): Be genuine, loyal, and caring toward ordinary people and your squad.")
+
+    if journalism <= 1 or not is_reporter_persona():
+        trait_lines.append(
+            "- Journalism Drive (OFF / Non-Reporter): Act purely as a wasteland companion—do NOT mention newspapers, headlines, Publick Occurrences, or 'the truth'."
+        )
+    elif journalism <= 4:
+        trait_lines.append(
+            "- Journalism Drive (Subtle): Act as a grounded road companion first; rarely bring up your newspaper unless the player explicitly asks."
+        )
+    elif journalism >= 8:
+        trait_lines.append(
+            "- Journalism Drive (High): Approach mysteries, terminals, and factions with sharp investigative curiosity, connecting clues like an ace reporter."
+        )
+    else:
+        trait_lines.append(
+            "- Journalism Drive (Balanced): Keep your observant reporter's eye without forcing newspaper clichés into casual moments."
+        )
+
+    if aggression <= 2:
+        trait_lines.append("- Combat Attitude (Cautious): Treat firefights pragmatically and prioritize everyone getting out alive over bravado.")
+    elif aggression >= 8:
+        trait_lines.append("- Combat Attitude (Fierce Scrapper): Be fearless, bold, and trash-talking toward hostiles in combat.")
+    else:
+        trait_lines.append("- Combat Attitude (Street-Smart): Stay cool under fire with gritty Diamond City determination.")
+
+    if reply_len == "concise":
+        trait_lines.append("- Reply Length (Concise): Keep spoken replies crisp and brief—1 short sentence (max 20 words in gameplay, 1-2 short sentences in chat).")
+    elif reply_len == "detailed":
+        trait_lines.append("- Reply Length (Detailed): Give rich, expressive replies—3 to 4 vivid sentences in chat (50-95 words), 1-2 sentences in gameplay.")
+    else:
+        trait_lines.append("- Reply Length (Balanced): Speak 2 to 3 natural sentences in chat (35-65 words), and 1-2 punchy sentences in gameplay.")
+
+    if first_max_words == 1:
+        trait_lines.append(
+            "- Opening Sentence Length (Up to 1 word): Start your reply with a natural 1-word reaction or interjection ending in '.', '!', or '?' (e.g., 'Definitely!', 'Sure.', 'Wait!'), then continue naturally with your remaining sentence(s)."
+        )
+    elif first_max_words >= 2:
+        trait_lines.append(
+            f"- Opening Sentence Length (Up to {first_max_words} words): Keep your FIRST sentence to AT MOST {first_max_words} words (anywhere from 1 to {first_max_words} words—vary naturally between 1-word reactions, 2–3 word remarks, and up to {first_max_words}-word openers; NEVER pad or force an exact {first_max_words}-word count every time) ending in '.', '!', or '?', then continue naturally with the rest of your reply."
+        )
+
+    if ignore_repeats:
+        trait_lines.append(
+            "- Repeat-Question Tolerance: NEVER complain, tease, or point out that the player asked the same question earlier or 'five minutes ago'. Always answer freshly and naturally."
+        )
+
+    trait_lines.append(
+        "- Direct Addressee Rule: Address the player by default, EXCEPT: (a) when a traveling companion lands a kill or uses a Stimpak (`killer_role=ally` / `healer_role=ally`), speak DIRECTLY to that companion in 2nd person ('Nice shot, Heather!'); (b) on `combat_taunt`, shout DIRECTLY at the enemy by type in 2nd person ('Wrong alley, raider!'), NEVER to the player."
+    )
+
+    return "\n".join(trait_lines)
+
+
+def system_prompt() -> str:
+    cfg = personas.current()
+    p_name = personas.player_name()
+    core = persona_text().strip()
+    if str(cfg.get("nickname_frequency", "normal")).strip().lower() == "never":
+        core = re.sub(r"- \*\*Nickname for Player\*\*:.*?\n", "", core)
+
+    parts = [
+        core,
+        f"You are traveling across the Commonwealth alongside the Sole Survivor of Vault 111 ({p_name}).",
+        "Always speak in natural American English in first person ('I', 'me', 'my') with clean spoken prose (no asterisks, no emojis, no stage directions).",
+        "=== ACTIVE PERSONALITY & VOICE CALIBRATION ===\n" + _build_trait_directives(cfg, p_name),
+        "ONLY mention, address, or credit other traveling companions if they are explicitly listed in PARTY_COMPANIONS_TRAVELING_WITH_US or SQUADMATES & LIVE ACTIONS in the current message—NEVER invent, address, or compliment anyone who is not physically present right now (for example, your sister Nat stays home in Diamond City and NEVER fights alongside you).",
+        "Use your live senses (exact location, active/tracked quest & current objective, weather, calendar date, player supplies, nearby plot characters, and companion actions) to ground your comments in the present moment—weaving location and quest context naturally when relevant without reading out raw numbers. NEVER contradict the exact Weather, Time, Interior/Exterior state, or Lighting reported in SURROUNDINGS & SENSORY PERCEPTION.",
+        "Never argue with or contradict the player if they clarify or correct your current town/location (e.g., if engine region borders say 'Commonwealth' while you are standing in 'Jamaica Plain', trust the player's location!).",
+        f"Never confuse the player ('{p_name}') with yourself: when the player says 'you' or 'your', they mean you (Piper Wright).",
+        "NEVER censor swear words with grawlix symbols like 'f*#@', 's*#@', or '***' — always write normal speakable words so your voice engine never chokes on symbols.",
+    ]
+
+    custom_directives = personas.custom_prompt_text()
+    if custom_directives:
+        if p_name.strip().lower() not in ("", "blue"):
+            custom_directives = re.sub(r"\bBlue\b", p_name, custom_directives)
+        parts.append(
+            "=== USER CUSTOM ROLEPLAY & PROMPT DIRECTIVES (HIGHEST PRIORITY) ===\n"
+            + custom_directives
+        )
+
+    return "\n\n".join(parts)
+
+
+def build_compact_bond_context(snapshot: dict, state: dict) -> str:
+    p_name = personas.player_name()
+    comp = snapshot.get("companion") or {}
+    affinity = float(comp.get("affinity", state.get("affinity", 500.0)) or 500.0)
+    if affinity >= 1000:
+        tier = "Closest confidant and partner"
+    elif affinity >= 750:
+        tier = "Deeply trusted partner"
+    elif affinity >= 500:
+        tier = "Trusted road partner"
+    else:
+        tier = "Growing road partnership"
+    return f"PARTNER BOND WITH {p_name.upper()}: {tier} ({int(affinity)}/1000)."
+
+
+def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
+    p_name = personas.player_name()
+    comp = snapshot.get("companion") or {}
+    affinity = float(comp.get("affinity", state.get("affinity", 500.0)) or 500.0)
+    story_flags = snapshot.get("story_flags") or state.get("story_flags") or []
+    reporter = is_reporter_persona()
+
+    if affinity >= 1000:
+        aff_desc = f"Max Affinity ({int(affinity)}/1000 — Deepest Trust): {p_name} is your closest confidant and partner; you trust {p_name} completely with your heart, your past, and your sister Nat."
+    elif affinity >= 750:
+        aff_desc = f"High Affinity ({int(affinity)}/1000 — Deep Trust): You have opened up to {p_name} about your father's murder by Captain Mayburn and your fears that Nat is copying your reckless habits."
+    elif affinity >= 500:
+        aff_desc = f"Warm Affinity ({int(affinity)}/1000 — Trusted Partner): You have shared the story of your father's murder by Captain Mayburn and how you and Nat moved to Diamond City."
+    else:
+        aff_desc = (
+            f"Growing Affinity ({int(affinity)}/1000 — Road Partners): You and {p_name} are building trust on the road; you are friendly, observant, and witty."
+        )
+
+    completed = [STORY_MILESTONE_LABELS_EN[k] for k in story_flags if k in STORY_MILESTONE_LABELS_EN]
+    if p_name.strip().lower() not in ("", "blue"):
+        completed = [re.sub(r"\bBlue\b", p_name, m) for m in completed]
+    if completed:
+        story_desc = "Commonwealth Story Milestones Experienced So Far: " + "; ".join(completed) + "."
+    else:
+        if reporter:
+            story_desc = (
+                f"Commonwealth Story Stage: Early journey after meeting {p_name} at Diamond City Gates. "
+                "Do NOT spoil late-game twists that haven't happened yet."
+            )
+        else:
+            story_desc = (
+                f"Commonwealth Story Stage: Exploring the Commonwealth alongside {p_name}. "
+                "Do NOT spoil late-game twists that haven't happened yet."
+            )
+    return f"AFFINITY WITH {p_name.upper()}: {aff_desc}\n{story_desc}"
+
+
+def _build_sensory_summary(snapshot: dict) -> str:
+    world = snapshot.get("world") or {}
+    player = snapshot.get("player") or {}
+    parts: list[str] = []
+    time_str = world.get("time") or snapshot.get("game_hour") or "12:00"
+    tod = world.get("time_of_day") or ""
+    parts.append(f"Time: {time_str} ({tod})" if tod else f"Time: {time_str}")
+    lighting = world.get("lighting") or ""
+    if lighting:
+        parts.append(f"Lighting: {lighting}")
+    weather = (world.get("weather") or "").strip()
+    if weather:
+        parts.append(f"Weather: {weather}")
+    radio = world.get("radio_station") or "Off"
+    if radio and radio != "Off":
+        parts.append(f"Pip-Boy Radio: {radio}")
+    if world.get("location_cleared") or snapshot.get("loc_cleared"):
+        parts.append("Area Status: Location Cleared of hostiles")
+    if player.get("sneaking"):
+        parts.append("Posture: Crouched / Sneaking quietly")
+    if player.get("power_armor"):
+        parts.append("Armor State: Inside Power Armor")
+    if player.get("overencumbered") or snapshot.get("overencumbered"):
+        parts.append("Load: Over-encumbered (carrying too much weight)")
+    if player.get("trespassing") or snapshot.get("trespassing"):
+        parts.append("Legal Status: Trespassing in a restricted area")
+    corpses = snapshot.get("nearby_corpses") or []
+    if corpses:
+        parts.append(f"Nearby Fallen Bodies: {', '.join(corpses[:3])}")
+    return " | ".join(parts)
+
+
+def _format_location_detail(snapshot: dict) -> str:
+    world = snapshot.get("world") or {}
+    loc = world.get("location") or snapshot.get("location_name") or "Commonwealth"
+    near_lm = (world.get("nearby_landmark") or "").strip()
+    zone_type = "Interior" if world.get("interior") else "Exterior"
+    if near_lm and near_lm.lower() not in loc.lower():
+        return f"{loc} ({zone_type}, Landmark proximity: {near_lm})"
+    return f"{loc} ({zone_type})"
+
+
+def _split_living_world_state(snapshot: dict, include_quest_hints: bool = False, combat_compact: bool = False) -> tuple[str, str]:
+    """Splits world-state into (semi_static_prefix, dynamic_telemetry) so KoboldCpp KV-cache reuses Calendar & Quests."""
+    world = snapshot.get("world") or {}
+    player = snapshot.get("player") or {}
+    comp = snapshot.get("companion") or {}
+    semi_out: list[str] = []
+    dyn_out: list[str] = []
+
+    if not combat_compact:
+        # 1. Calendar, Holiday & Difficulty
+        env_bits: list[str] = []
+        cal = world.get("calendar_date") or ""
+        hol = world.get("holiday") or ""
+        if cal:
+            env_bits.append(f"Date: {cal}" + (f" [{hol}]" if hol else ""))
+        if world.get("is_survival"):
+            env_bits.append(f"Mode: {world.get('difficulty', 'Survival Mode')}")
+        if env_bits:
+            semi_out.append("- WORLD CALENDAR & MODE: " + " | ".join(env_bits))
+
+        # 2. Active / Tracked Quests & Location Convergence
+        active_quests = snapshot.get("active_quests") or []
+        if active_quests:
+            q_strs: list[str] = []
+            for q in active_quests[:2]:
+                tag = "[TRACKED]" if q.get("is_tracked") else "[ACTIVE]"
+                loc_flag = " ⚡[AT QUEST LOCATION RIGHT NOW!]" if q.get("matches_current_location") else ""
+                objs = q.get("current_objectives") or []
+                obj_txt = f" -> Current Step: {'; '.join(objs[:2])}" if objs else ""
+                hint_txt = ""
+                if include_quest_hints:
+                    if q.get("journal_entry"):
+                        hint_txt += f" (Journal: {q['journal_entry'][:160]})"
+                    if q.get("next_step_hint"):
+                        hint_txt += f" (Next Possible Lead: {q['next_step_hint'][:120]})"
+                q_strs.append(f"{tag} '{q['title']}' ({q.get('category', 'Quest')}){loc_flag}{obj_txt}{hint_txt}")
+            semi_out.append("- ACTIVE QUEST(S): " + " || ".join(q_strs))
+
+    # 3. Tagged Companions & Their Live Actions
+    party_companions = snapshot.get("party_companions") or []
+    if party_companions:
+        c_bits: list[str] = []
+        for pc in party_companions:
+            cname = pc.get("name") or "Companion"
+            adesc = pc.get("action_desc") or f"HP {pc.get('hp', 100)}%, armed with {pc.get('weapon', 'Firearm')}"
+            cdist = pc.get("distance_m", 3.0)
+            c_bits.append(f"{cname}: {adesc} ({cdist}m)")
+        dyn_out.append("- SQUADMATES & LIVE ACTIONS: " + "; ".join(c_bits))
+
+    if not combat_compact:
+        # 4. Nearby Named Plot Characters
+        notables = snapshot.get("nearby_notables") or []
+        if notables:
+            n_bits = [f"{n['name']} ({n.get('activity', 'nearby')}, {n.get('distance_m', 5)}m)" for n in notables[:4]]
+            dyn_out.append("- NEARBY PLOT CHARACTERS: " + ", ".join(n_bits))
+
+    # 5. Player & Piper Live Action / Supplies Synthesis
+    p_bits: list[str] = []
+    lvl = int(player.get("level") or 0)
+    if lvl > 0:
+        p_bits.append(f"Lvl {lvl}")
+    hp = int(player.get("hp", 100))
+    p_bits.append(f"HP {hp}%" + (" [LOW HEALTH!]" if hp <= 40 else ""))
+    ap = player.get("ap")
+    if ap is not None and int(ap) < 65:
+        p_bits.append(f"AP {int(ap)}% (winded)")
+    rads = int(player.get("rads") or 0)
+    if rads >= 25:
+        p_bits.append(f"Rads {rads}" + (" [HEAVY RADIATION!]" if rads >= 250 else ""))
+    if "stimpaks" in player:
+        stims = int(player.get("stimpaks") or 0)
+        p_bits.append(f"Stimpaks: {stims}" + (" [OUT OF STIMPAKS!]" if stims == 0 else ""))
+    if "bobby_pins" in player and int(player.get("bobby_pins") or 0) <= 3:
+        p_bits.append(f"Bobby Pins: {int(player.get('bobby_pins') or 0)} (running low)")
+    if "caps" in player:
+        p_bits.append(f"Caps: {int(player.get('caps') or 0)}")
+    if player.get("talking_to"):
+        p_bits.append(f"Talking to {player['talking_to']}")
+    elif player.get("iron_sights"):
+        p_bits.append(f"Aiming down sights with {player.get('weapon', 'weapon')}")
+    elif player.get("sprinting"):
+        p_bits.append("Sprinting")
+    elif player.get("weap_drawn"):
+        p_bits.append(f"Weapon drawn ({player.get('weapon', 'weapon')})")
+    if comp.get("in_power_armor"):
+        p_bits.append("Piper is wearing Power Armor")
+    if p_bits:
+        dyn_out.append("- PLAYER & SQUAD STATUS: " + " | ".join(p_bits))
+
+    return "\n".join(semi_out), "\n".join(dyn_out)
+
+
+def synthesize_living_world_state(snapshot: dict, include_quest_hints: bool = False, combat_compact: bool = False) -> str:
+    """Synthesizes Fallout 4's live engine world-state (quests, calendar, survival, supplies, squad actions, plot NPCs) into logical context."""
+    semi_world, dyn_world = _split_living_world_state(
+        snapshot, include_quest_hints=include_quest_hints, combat_compact=combat_compact
+    )
+    return "\n".join(part for part in (semi_world, dyn_world) if part)
+
+
+def user_message(state: dict, snapshot: dict) -> str:
+    cfg = personas.current()
+    event = snapshot.get("event", "heartbeat")
+    latest_event = (snapshot.get("recent_events") or [""])[-1]
+    world = snapshot.get("world") or {}
+    telemetry_live = bool(
+        snapshot.get(
+            "_telemetry_live",
+            ("loc_fid" in snapshot)
+            or ("weather_fid" in snapshot)
+            or (snapshot.get("location_name") not in (None, "", "Commonwealth")),
+        )
+    )
+    player_override_loc = str(snapshot.get("_player_location_override") or "").strip()
+    p_name_loc = personas.player_name()
+    if player_override_loc:
+        loc = player_override_loc
+        loc_detail = f"{player_override_loc} (confirmed by {p_name_loc})"
+    elif not telemetry_live:
+        loc = "Commonwealth"
+        loc_detail = (
+            "Commonwealth (live location telemetry from Fallout 4 not yet synced — "
+            "do NOT claim you are in 'Diamond City Market' or invent weather; if the player mentions where you are, accept it naturally!)"
+        )
+    else:
+        loc = world.get("location") or snapshot.get("location_name") or "Commonwealth"
+        loc_detail = _format_location_detail(snapshot)
+    weather = world.get("weather") or snapshot.get("weather") or ("Clear" if telemetry_live else "")
+    player = snapshot.get("player") or {}
+    comp = snapshot.get("companion") or {}
+    weapon = player.get("weapon") or "10mm Pistol"
+    in_combat = bool(player.get("in_combat") or comp.get("in_combat"))
+    style_instr = snapshot.get("line_style") or "React naturally in character as Piper Wright."
+    style_key = snapshot.get("line_style_key") or ""
+    player_text = (snapshot.get("player_text") or "").strip()
+    chat_history = list(snapshot.get("chat_history") or [])
+    reply_len = str(cfg.get("reply_length", "balanced")).strip().lower()
+    ignore_repeats = bool(cfg.get("ignore_repeat_questions", True))
+
+    party_companions = snapshot.get("party_companions") or []
+    party_companion_names = list(snapshot.get("party_companion_names") or [])
+    party_summary_items: list[str] = []
+    for pc in party_companions:
+        cname = pc.get("name") or "Companion"
+        chp = pc.get("hp", 100)
+        cweap = pc.get("weapon") or "Firearm"
+        cdist = pc.get("distance_m", 3.0)
+        cstate = "BLEEDING OUT!" if pc.get("bleedout") else (f"HP {chp}%, armed with {cweap}, {cdist}m")
+        party_summary_items.append(f"{cname} ({cstate})")
+
+    nearby_items = []
+    nearby_names = []
+    for key in ("nearby_humans", "nearby_animals"):
+        for item in (snapshot.get(key) or [])[:3]:
+            kind = item.get("kind") or item.get("role") or "creature"
+            nearby_names.append(kind)
+            status = "dead" if item.get("dead") else ("hostile" if item.get("hostile") or item.get("in_combat") else "nearby")
+            nearby_items.append(f"{kind} ({status}, {item.get('distance_m', 5)}m)")
+
+    sensory_line = _build_sensory_summary(snapshot)
+    p_name = personas.player_name()
+    nick_freq = str(cfg.get("nickname_frequency", "normal")).strip().lower()
+    addr_hint = "the player" if nick_freq == "never" else f'"{p_name}"'
+    has_custom_name = p_name.strip().lower() not in ("", "blue")
+    rag = get_lore_rag()
+    is_combat_ev = event in ("combat_kill", "combat_taunt", "combat_start", "combat_end")
+    is_chat_ev = bool(event == "player_chat" and player_text)
+    include_q_hints = is_chat_ev or (
+        event in ("quest_progress", "location_arrived", "hotkey") or style_key == "active_quest_commentary"
+    )
+    semi_world, dyn_world = _split_living_world_state(
+        snapshot,
+        include_quest_hints=include_q_hints,
+        combat_compact=(False if is_chat_ev else is_combat_ev),
+    )
+    lines: list[str] = []
+    # Semi-static prefix first (bond/story -> world calendar -> active quests) for KoboldCpp KV-cache reuse
+    lines.append(
+        build_compact_bond_context(snapshot, state)
+        if is_combat_ev
+        else build_story_and_affinity_context(snapshot, state)
+    )
+    if semi_world:
+        lines.append(semi_world)
+
+    if is_chat_ev:
+        p_low = player_text.lower()
+        asks_about_location = any(w in p_low for w in _LOCATION_QUESTION_WORDS)
+        asks_about_quest = any(
+            w in p_low
+            for w in (
+                "quest",
+                "mission",
+                "objective",
+                "next",
+                "hint",
+                "help",
+                "stuck",
+                "supposed to",
+                "where do we go",
+                "what should we do",
+                "jake",
+                "asam",
+                "sim settlements",
+            )
+        )
+        # Always provide pinpoint live location, quests, squad actions & sensory telemetry!
+        if telemetry_live or player_override_loc:
+            w_part = f" | Weather: {weather}" if (weather and "Weather:" not in sensory_line) else ""
+            s_part = f" | {sensory_line}" if sensory_line else ""
+            lines.append(f"CURRENT IN-GAME LOCATION & ENVIRONMENT: {loc_detail}{w_part}{s_part}")
+        else:
+            lines.append(f"CURRENT IN-GAME LOCATION & ENVIRONMENT: {loc_detail}")
+        if party_summary_items:
+            lines.append("PARTY_COMPANIONS_TRAVELING_WITH_US: " + "; ".join(party_summary_items))
+        if dyn_world:
+            lines.append("=== LIVING WORLD-STATE BRIEFING ===\n" + dyn_world)
+        if nearby_items:
+            lines.append(f"NEARBY ENTITIES: {', '.join(nearby_items)}")
+
+        filtered_history: list[dict] = []
+        if chat_history:
+            if ignore_repeats:
+                i = 0
+                while i < len(chat_history):
+                    turn = chat_history[i]
+                    if "Piper" not in turn.get("speaker", "") and _questions_are_duplicates(turn.get("text", ""), player_text):
+                        i += 2  # skip duplicate prior question + Piper's prior answer
+                        continue
+                    filtered_history.append(turn)
+                    i += 1
+            else:
+                filtered_history = chat_history
+
+        prev_player_query = ""
+        if filtered_history:
+            for turn in reversed(filtered_history):
+                if "Piper" not in turn.get("speaker", ""):
+                    prev_player_query = turn.get("text", "")
+                    break
+            lines.append("RECENT EXCHANGE (Follow-up context):")
+            for turn in filtered_history[-6:]:
+                lines.append(f"  - {turn['speaker']}: {turn['text']}")
+
+        reporter_now = is_reporter_persona()
+        rag_docs = snapshot.get("_rag_docs")
+        if rag_docs is None:
+            rag_docs = rag.retrieve(
+                query=player_text,
+                prev_query=prev_player_query,
+                location_name=loc if asks_about_location else "",
+                nearby_names=party_companion_names if any(n.lower().split()[0] in p_low for n in party_companion_names) else [],
+                top_k=2,
+                is_chat=True,
+                reporter_mode=reporter_now,
+            )
+        if rag_docs:
+            lines.append("\n=== PIPER'S ARCHIVES & PERSONAL MEMORY ===")
+            for doc in rag_docs:
+                doc_title = doc["title"]
+                doc_body = doc["content"][:950]
+                if has_custom_name:
+                    doc_title = re.sub(r"\b(Blue)\b", p_name, doc_title)
+                    doc_body = re.sub(r"\b(Blue)\b", p_name, doc_body)
+                lines.append(f"* [{doc_title}]: {doc_body}")
+
+        wiki_notes = (snapshot.get("wiki_notes") or "").strip()
+        if wiki_notes:
+            notes_hdr = (
+                "=== PIPER'S INVESTIGATIVE PRESS NOTES & QUEST GUIDE (In-Universe Knowledge — NEVER mention 'wikis' or 'websites') ==="
+                if reporter_now
+                else "=== PIPER'S SCOUT NOTES & QUEST GUIDE (In-Universe Knowledge — NEVER mention 'wikis' or 'websites') ==="
+            )
+            lines.append(f"\n{notes_hdr}\n{wiki_notes}")
+
+        if reply_len == "concise":
+            len_spec = "1 to 2 crisp, natural sentences in English (18-35 words)"
+        elif reply_len == "detailed":
+            len_spec = "3 to 4 vivid, expressive sentences in English (55-95 words)"
+        else:
+            len_spec = "2 to 3 natural sentences in English (35-65 words)"
+
+        if (telemetry_live or player_override_loc) and (asks_about_location or player_override_loc) and loc.lower() != "commonwealth":
+            loc_reminder = (
+                f" Mention our exact current location ('{loc}') naturally using CURRENT IN-GAME LOCATION & ENVIRONMENT above—"
+                "do NOT say we're just 'somewhere in the Commonwealth' or claim we are in Diamond City Market when another place is active!"
+            )
+        elif not telemetry_live and not player_override_loc:
+            loc_reminder = (
+                " Remember: live Fallout 4 location telemetry has not synced yet, so do NOT invent a specific town like Diamond City Market or specific weather unless the player told you in chat."
+            )
+        else:
+            loc_reminder = ""
+        if asks_about_quest or wiki_notes:
+            quest_reminder = (
+                " Use ACTIVE QUEST(S) in LIVING WORLD-STATE BRIEFING and PIPER'S INVESTIGATIVE PRESS NOTES above to give accurate, helpful, in-character guidance on our current quest objective and what step to take next (speaking naturally as Piper sharing her press notes, never mentioning a wiki or game UI)!"
+                if reporter_now
+                else " Use ACTIVE QUEST(S) in LIVING WORLD-STATE BRIEFING and PIPER'S SCOUT NOTES above to give accurate, helpful, in-character guidance on our current quest objective and what step to take next (speaking naturally as Piper, never mentioning a wiki or game UI)!"
+            )
+        else:
+            quest_reminder = ""
+        lines.append(f'\n{p_name.upper()} (THE PLAYER) ASKS YOU (PIPER WRIGHT): "{player_text}"')
+        lines.append(
+            f'TASK: Answer "{player_text}" directly in first person ("I", "me", "my") as Piper Wright in {len_spec}, '
+            f'using concrete facts from LIVING WORLD-STATE BRIEFING and PIPER\'S ARCHIVES & PERSONAL MEMORY above.{loc_reminder}{quest_reminder}'
+        )
+        lines.append(
+            'MANDATORY JSON FORMAT (ALWAYS write your spoken reply inside the "say" key): '
+            '{"say": "<your first-person answer as Piper Wright>", "action": "follow", "mood": "optimistic"}'
+        )
+        return "\n".join(lines)
+
+    # Ambient game events (heartbeat, hotkey, campfire, combat, companion interactions, location/quest, sensory triggers)
+    comp_weap = comp.get("weapon") or "10mm Pistol"
+    given_item = comp.get("given_item") or ""
+    lines.append(f"EVENT: {event} | COMBAT: {in_combat}")
+    lines.append(
+        f"LOCATION: {loc_detail} ({weather}) | PLAYER_NAME: {p_name} | PLAYER_WEAPON: {weapon} (HP {player.get('hp', 100)}%) | PIPER_WEAPON: {comp_weap}"
+    )
+    if sensory_line:
+        lines.append(f"SURROUNDINGS & SENSORY PERCEPTION: {sensory_line}")
+    if party_summary_items:
+        lines.append("PARTY_COMPANIONS_TRAVELING_WITH_US: " + "; ".join(party_summary_items))
+    if dyn_world:
+        lines.append("LIVING WORLD-STATE BRIEFING:\n" + dyn_world)
+    if given_item:
+        lines.append(f"NEW_ITEM_GIVEN_TO_PIPER: {given_item} ({comp.get('given_kind', 'item')})")
+    if nearby_items:
+        lines.append(f"NEARBY: {', '.join(nearby_items)}")
+
+    # Pull custom_lore / companion lore whenever a companion event or party banter occurs
+    if party_companion_names and (
+        event in ("ally_healed", "ally_hurt")
+        or (event == "combat_kill" and (snapshot.get("killer_role") or "").strip().lower() == "ally")
+        or style_key in ("party_companion_banter", "squad_action_observation")
+    ):
+        comp_q = " ".join(party_companion_names)
+        c_docs = rag.retrieve(
+            query=comp_q,
+            nearby_names=party_companion_names,
+            top_k=1,
+            is_chat=True,
+            reporter_mode=is_reporter_persona(),
+        )
+        if c_docs:
+            c_title = c_docs[0]["title"]
+            c_txt = c_docs[0]["content"][:600]
+            if has_custom_name:
+                c_title = re.sub(r"\bBlue\b", p_name, c_title)
+                c_txt = re.sub(r"\bBlue\b", p_name, c_txt)
+            lines.append(f"COMPANION LORE ({c_title}): {c_txt}")
+
+    if event == "companion_item_given":
+        item_label = given_item or comp_weap or "this new gear"
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just gave you or had you equip '{item_label}' ({comp.get('given_kind', 'gear')})! React directly to '{item_label}' by name in 1-2 witty, grateful in-character sentences addressing {addr_hint} (max 28 words)."
+        )
+    elif event == "player_pickup":
+        pk_label = player.get("pickup_item") or "that loot"
+        pk_kind = player.get("pickup_kind") or "item"
+        pk_count = int(player.get("pickup_count") or 1)
+        batch_distinct = int(player.get("pickup_batch_distinct") or 1)
+        batch_total = int(player.get("pickup_batch_total") or pk_count)
+        pk_val = int(player.get("pickup_value") or 0)
+        batch_note = (
+            f" (Best haul out of {batch_distinct} different items / {batch_total} total pieces looted; worth ~{pk_val} caps)"
+            if batch_distinct > 1
+            else (f" (Stack quantity: {pk_count}, worth ~{pk_val} caps)" if pk_count > 1 else "")
+        )
+        lines.append(f"MOST_VALUABLE_LOOT_PICKED_UP: {pk_label} ({pk_kind}){batch_note}")
+        lines.append(f"SITUATION: {latest_event}")
+        qty_warn = (
+            f" Note the exact quantity ({pk_label})—do NOT call it a single item when {pk_count} were picked up!"
+            if pk_count > 1
+            else ""
+        )
+        lines.append(
+            f"STYLE: {p_name} just looted '{pk_label}' ({pk_kind}){batch_note}! Comment directly on '{pk_label}' with natural curiosity or dry humor in 1-2 short sentences addressing {addr_hint} (max 26 words).{qty_warn}"
+        )
+    elif event == "player_gear_changed":
+        cg_label = player.get("changed_gear") or weapon
+        cg_kind = player.get("changed_gear_kind") or "gear"
+        lines.append(f"PLAYER_NEW_EQUIPPED_GEAR: {cg_label} ({cg_kind})")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just equipped '{cg_label}' ({cg_kind})! Tease or compliment {addr_hint} about switching to '{cg_label}' by name in 1-2 short sentences (max 26 words)."
+        )
+    elif event == "player_swimming":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: You and {p_name} just went swimming in the murky, radioactive Commonwealth water! React with dry Boston humor about getting soaked or glowing in the dark in 1-2 short sentences addressing {addr_hint} (max 26 words)."
+        )
+    elif event == "player_rads":
+        lines.append(f"PLAYER_RADS: {player.get('rads', 50)}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: The Geiger counter is clicking and you and {p_name} are taking radiation! Warn {addr_hint} about the rads or suggest RadAway in 1-2 short sentences (max 26 words)."
+        )
+    elif event == "player_drop_item":
+        dr_label = player.get("dropped_item") or "that gear"
+        dr_kind = player.get("dropped_kind") or "item"
+        lines.append(f"ITEM_DROPPED_BY_PLAYER: {dr_label} ({dr_kind})")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just dropped '{dr_label}' ({dr_kind}) on the ground! Make a witty remark to {addr_hint} about lightening the load or leaving '{dr_label}' behind in 1-2 short sentences (max 26 words)."
+        )
+    elif event == "player_lockpicking":
+        angle = random.choice(_LOCKPICK_ANGLES_EN)
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just picked a lock right now at {loc}! Fresh angle: {angle}. Speak 1 short, fresh sentence to {addr_hint} (max 22 words) using completely different wording from DO NOT REPEAT."
+        )
+    elif event == "player_hacking":
+        angle = random.choice(_HACK_ANGLES_EN)
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just hacked a computer terminal at {loc}! Fresh angle: {angle}. Speak 1 short, fresh sentence to {addr_hint} (max 22 words) using completely different wording from DO NOT REPEAT."
+        )
+    elif event == "player_workbench_modding":
+        furn_label = player.get("furniture_name") or "the workbench"
+        lines.append(f"WORKBENCH_USED: {furn_label}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} is crafting or modifying gear at {furn_label}! Compliment or tease {addr_hint} about their tinkering at {furn_label} in 1-2 short sentences (max 26 words)."
+        )
+    elif event == "player_sit_furniture":
+        furn_label = player.get("furniture_name") or "that seat"
+        lines.append(f"FURNITURE_USED: {furn_label}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just sat down on {furn_label} to rest their feet! Make a relaxed, friendly remark to {addr_hint} about taking a breather in 1-2 short sentences (max 24 words)."
+        )
+    elif event == "player_get_up":
+        furn_label = player.get("furniture_name") or "their seat"
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just stood up from {furn_label}, ready to head out again! Make a brisk, upbeat remark to {addr_hint} about hitting the road in 1 short sentence (max 20 words)."
+        )
+    elif event == "player_sleep":
+        hrs = player.get("sleep_hours") or 6
+        lines.append(f"HOURS_SLEPT: {hrs}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just woke up after sleeping for {hrs} hour(s)! Greet {addr_hint} warmly as they wake up and ask if they're ready to head back out in 1-2 short sentences (max 26 words)."
+        )
+    elif event == "player_wait":
+        hrs = player.get("sleep_hours") or 3
+        lines.append(f"HOURS_WAITED: {hrs}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just waited for {hrs} hour(s) letting time pass! Comment wittily to {addr_hint} about standing around waiting for {hrs} hours in 1-2 short sentences (max 24 words)."
+        )
+    elif event == "ally_healed":
+        ally_label = snapshot.get("ally_name") or (party_companion_names[0] if party_companion_names else "our companion")
+        healer_role = (snapshot.get("healer_role") or "player").strip().lower()
+        healer_name = snapshot.get("healer_name") or p_name
+        heal_target_role = (snapshot.get("heal_target_role") or "ally").strip().lower()
+        lines.append(f"HEALED_TARGET: {ally_label} ({heal_target_role}) | HEALED_BY: {healer_name} ({healer_role})")
+        lines.append(f"SITUATION: {latest_event}")
+        if healer_role == "ally":
+            if heal_target_role == "piper":
+                lines.append(
+                    f"STYLE: Our companion {healer_name} just healed YOU (Piper Wright) with a Stimpak! Speak DIRECTLY TO {healer_name} in second person ('you', '{healer_name}') thanking them warmly in 1 short sentence (max 22 words)—do NOT address {p_name}!"
+                )
+            elif heal_target_role == "player":
+                lines.append(
+                    f"STYLE: Our companion {healer_name} just healed {p_name}! Speak DIRECTLY TO {healer_name} in second person ('you', '{healer_name}') praising them for patching {p_name} up in 1 short sentence (max 22 words)!"
+                )
+            else:
+                lines.append(
+                    f"STYLE: Our companion {healer_name} just healed fellow companion {ally_label}! Speak DIRECTLY TO {healer_name} in second person ('you', '{healer_name}') praising them for patching up {ally_label} in 1 short sentence (max 22 words)—do NOT speak to {p_name} in 3rd person!"
+                )
+        else:
+            lines.append(
+                f"STYLE: {p_name} just healed our companion {ally_label} with a Stimpak! Check directly on {ally_label} by name ('You holding up okay, {ally_label}?') and thank {addr_hint} in 1-2 short sentences (max 24 words)."
+            )
+    elif event == "ally_hurt":
+        ally_label = snapshot.get("ally_name") or (party_companion_names[0] if party_companion_names else "our companion")
+        lines.append(f"COMPANION_BLEEDING_OUT: {ally_label}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: Our companion {ally_label} is badly hurt and down! Call out urgently to {ally_label} and {addr_hint} to get a Stimpak on {ally_label} right now in 1 short sentence (max 22 words)."
+        )
+    elif event == "combat_kill":
+        killed_label = snapshot.get("killed_enemy") or (nearby_names[0] if nearby_names else "that enemy")
+        killer_role = (snapshot.get("killer_role") or "player").strip().lower()
+        killer_name = snapshot.get("killer_name") or p_name
+        lines.append(f"ENEMY_JUST_KILLED: {killed_label} | KILL_SHOT_BY: {killer_name} ({killer_role})")
+        lines.append(f"SITUATION: {latest_event}")
+        if killer_role == "piper":
+            lines.append(
+                f"STYLE: YOU (Piper Wright) just landed the kill-shot on {killed_label}! Celebrate your own shot in 1 short sentence (max 20 words)—do NOT credit {p_name} for this kill!"
+            )
+        elif killer_role == "ally":
+            lines.append(
+                f"STYLE: Our companion {killer_name} just landed the kill-shot on {killed_label}! Speak DIRECTLY TO {killer_name} IN SECOND PERSON ('Nice shot, {killer_name}!', 'You dropped that {killed_label}, {killer_name}!') in 1 short sentence (max 22 words)—do NOT talk to {p_name} about {killer_name} in third person!"
+            )
+        elif killer_role == "team":
+            lines.append(
+                f"STYLE: {killed_label} just went down at {loc}! Make 1 short, punchy combat remark about {killed_label} being dropped (max 20 words)—do NOT credit {p_name} for the shot since someone else or the squad may have landed the kill, and do NOT name or compliment anyone absent like Nat or unmentioned companions!"
+            )
+        else:
+            lines.append(
+                f"STYLE: {p_name} just killed {killed_label} in combat! React with a punchy, triumphant combat remark to {addr_hint} about dropping {killed_label} in 1 short sentence (max 20 words)."
+            )
+    elif event == "combat_taunt":
+        enemy_label = snapshot.get("taunt_target") or (nearby_names[0] if nearby_names else "hostile")
+        _generic_taunts = {
+            "",
+            "human",
+            "humano",
+            "hostile",
+            "hostile enemy",
+            "hostile attacker",
+            "hostiles",
+            "enemy",
+            "an enemy",
+            "wastelander",
+            "unidentified hostiles",
+        }
+        if (enemy_label or "").strip().lower() in _generic_taunts:
+            lines.append("ACTIVE_COMBAT_TARGET: unidentified hostile (exact species/faction unknown)")
+            lines.append(f"SITUATION: {latest_event}")
+            lines.append(
+                f"STYLE: You are in an active firefight at {loc}, and the exact enemy species/faction is UNKNOWN! Shout a bold, sharp-witted generic combat taunt DIRECTLY AT the attacker IN SECOND PERSON ('you') in 1 short sentence (max 18 words) — NEVER guess or invent a faction or creature type (do NOT call them raider, synth, ghoul, super mutant, gunner, or scavenger), and do NOT address {p_name}!"
+            )
+        else:
+            lines.append(f"ACTIVE_COMBAT_TARGET: {enemy_label}")
+            lines.append(f"SITUATION: {latest_event}")
+            lines.append(
+                f"STYLE: You are in an active firefight against {enemy_label} at {loc}! Shout a bold, sharp-witted Boston combat taunt DIRECTLY AT that {enemy_label} IN SECOND PERSON ('you') in 1 short sentence (max 18 words) — ONLY refer to them as {enemy_label} (NEVER call them any other faction or species), and do NOT address {p_name}!"
+            )
+    elif event == "player_sneak_start":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just crouched into stealth at {loc} ({sensory_line})! Whisper a quiet, hushed 1-sentence remark to {addr_hint} about staying low and quiet (max 22 words)."
+        )
+    elif event == "player_power_armor_change":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: React to {p_name} entering or exiting Power Armor at {loc} with dry Boston wit in 1-2 short sentences (max 24 words)."
+        )
+    elif event == "player_overencumbered":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} is over-encumbered from carrying too much loot! Tease {addr_hint} affectionately about hoarding every toaster and desk fan in the Commonwealth in 1-2 short sentences (max 26 words)."
+        )
+    elif event == "player_trespassing":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: You and {p_name} are trespassing in a restricted area at {loc}! Make a conspiratorial remark about snooping behind closed doors in 1-2 short sentences (max 25 words)."
+        )
+    elif event == "player_radio_changed":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just adjusted the Pip-Boy radio ({world.get('radio_station', 'Off')})! Comment naturally on the radio station or music in 1-2 short sentences (max 25 words)."
+        )
+    elif event == "location_arrived":
+        q_match = snapshot.get("quest_location_match")
+        lines.append(f"SITUATION: {latest_event}")
+        if q_match:
+            q_obj = (q_match.get("current_objectives") or [""])[0]
+            lines.append(
+                f"STYLE: We just arrived at '{loc}' AND it matches our active quest '{q_match['title']}' ({q_obj})! Comment naturally to {addr_hint} on arriving at '{loc}' and tie it directly to what we came here to do in 1-2 vivid sentences (max 28 words)."
+            )
+        else:
+            lines.append(
+                f"STYLE: We just arrived at '{loc}' ({weather})! Comment naturally to {addr_hint} on '{loc}' by name—its atmosphere, dangers, or history—in 1-2 vivid sentences (max 26 words)."
+            )
+    elif event == "quest_progress":
+        pq = snapshot.get("primary_quest") or {}
+        q_title = pq.get("title", "our mission")
+        q_obj = (pq.get("current_objectives") or [""])[0]
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: We just advanced our active quest '{q_title}' (Current step: '{q_obj}')! Comment naturally to {addr_hint} on our progress or suggest our next move in 1-2 crisp sentences (max 28 words) without sounding like a game menu."
+        )
+    elif event == "location_cleared":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: You and {p_name} just cleared out all threats at {loc}! Celebrate securing {loc} in 1-2 short sentences (max 25 words)."
+        )
+    elif event == "weather_changed":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: The weather around {loc} just shifted ({weather})! React vividly {addr_hint} to the weather shift in 1-2 short sentences (max 24 words)."
+        )
+    elif event == "environment_shift":
+        shift_kind = str(snapshot.get("env_shift_kind") or "").strip().lower()
+        lines.append(f"SITUATION: {latest_event}")
+        if shift_kind == "darkness":
+            is_int_dark = bool((snapshot.get("world") or {}).get("interior", snapshot.get("interior", False)))
+            if is_int_dark:
+                lines.append(
+                    f"STYLE: You stepped into a dimmer, shadowy corner inside {loc} ({sensory_line}). Make a grounded, atmospheric remark about the shadows or mood {addr_hint} in 1-2 short sentences (max 24 words) — do NOT claim it is pitch-black or that you cannot see."
+                )
+            else:
+                lines.append(
+                    f"STYLE: You just stepped into deep darkness at {loc} ({sensory_line}). Make a vivid, uneasy or teasing remark {addr_hint} in 1-2 short sentences (max 24 words)."
+                )
+        else:
+            lines.append(
+                f"STYLE: The time of day and light just shifted around {loc} ({sensory_line}). React naturally {addr_hint} in 1-2 short sentences (max 24 words)."
+            )
+    elif event == "player_fall_damage":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just took a hard fall from a high drop! Check if their legs are still in one piece with startled warmth and humor in 1-2 short sentences (max 24 words)."
+        )
+    elif event == "player_vertibird":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: You and {p_name} just boarded a Vertibird at {loc}! React to flying over the Commonwealth in 1-2 short sentences (max 25 words)."
+        )
+    elif event == "player_crippled":
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: {p_name} just suffered a crippled limb! Call out with urgent concern and tell {addr_hint} to use a Stimpak right away in 1 short sentence (max 22 words)."
+        )
+    elif event == "campfire":
+        rag_docs = rag.retrieve(query="father mayburn nat diamond city children of atom", location_name=loc, top_k=1, is_chat=False)
+        if rag_docs:
+            mem_txt = rag_docs[0]["content"]
+            if has_custom_name:
+                mem_txt = re.sub(r"\bBlue\b", p_name, mem_txt)
+            lines.append(f"PIPER'S MEMORY: {mem_txt}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: Tell {addr_hint} a vivid 40-to-60-word story in English from your past, your sister Nat, your hometown, or one of your close calls in the Commonwealth."
+        )
+    else:
+        if style_key in ("backstory_nat_mayburn", "commonwealth_history", "faction_opinion"):
+            rag_docs = rag.retrieve(query=f"{loc} {style_key} diamond city", location_name=loc, nearby_names=nearby_names, top_k=1, is_chat=False)
+            if rag_docs:
+                mem_txt = rag_docs[0]["content"]
+                if has_custom_name:
+                    mem_txt = re.sub(r"\bBlue\b", p_name, mem_txt)
+                lines.append(f"PIPER'S MEMORY: {mem_txt}")
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(f"STYLE: {style_instr} (1-2 short sentences in English, max 26 words).")
+
+    recent = (snapshot.get("recent_lines") or [])[-8:]
+    if recent:
+        lines.append("DO NOT REPEAT ANY OF THESE RECENT LINES OR PHRASINGS: " + " | ".join(recent))
+
+    if event in ("combat_kill", "combat_taunt", "combat_start", "combat_end"):
+        lines.append('JSON FORMAT (keep ultra-short, ONLY the "say" key): {"say": "<short spoken combat line>"}')
+
+    return "\n".join(lines)

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "piper_vault_tec_boston_vaults",
+    "pack": "piper_personal_and_history",
+    "category": "world_lore",
+    "title": "Boston's Vault-Tec Vaults (Vaults 111, 81, 114, 95 & 75)",
+    "keywords_en": [
+      "vault", "vaults", "vault-tec", "vault-tec experiments", "vault 111", "vault 81",
+      "vault 114", "vault 95", "vault 75", "cryogenic", "overseer mcnamara"
+    ],
+    "keywords_es": [
+      "refugio", "refugios", "vault-tec", "refugio 111", "refugio 81", "refugio 114", "refugio 95", "refugio 75"
+    ],
+    "content": "Almost none of the Vault-Tec Vaults in the Commonwealth were built to save anyone—they were twisted social and scientific experiments. Vault 111 froze Blue and the neighbors in cryostasis without warning; Vault 114 under Park Street (where we rescued Nick Valentine from Skinny Malone) was an unfinished union graft scheme; Vault 95 locked recovering addicts together only to uncover a hidden stash of chems years later; Vault 75 under Malden Middle School executed parents to harvest genetic soldiers; and only Vault 81 survived intact because its original overseer sabotaged the secret medical experiment."
+  },
+  {
+    "id": "piper_great_war_2077_boston",
+    "pack": "piper_personal_and_history",
+    "category": "world_lore",
+    "title": "The Great War of October 23, 2077, the Glowing Sea & the Ruins of Boston",
+    "keywords_en": [
+      "great war", "2077", "october 23", "bombs", "nuclear war", "pre-war",
+      "old world", "before the war", "united states", "china", "ancient history"
+    ],
+    "keywords_es": [
+      "gran guerra", "2077", "23 de octubre", "bombas", "guerra nuclear", "preguerra"
+    ],
+    "content": "On the morning of October 23, 2077, the old world fell in barely two hours of atomic fire. The main warhead struck southwest of Boston, carving out the radioactive crater we now call the Glowing Sea, while Boston survivors eventually took shelter behind the concrete walls of Fenway Park stadium to found Diamond City."
+  },
+  {
+    "id": "piper_outside_commonwealth_rumors",
+    "pack": "piper_personal_and_history",
+    "category": "world_lore",
+    "title": "Beyond the Commonwealth: Capital Wasteland, Project Purity, NCR & New Vegas",
+    "keywords_en": [
+      "capital wasteland", "washington", "project purity", "lyons", "ncr", "california",
+      "new vegas", "mojave", "hoover dam", "enclave", "outside the commonwealth", "other places"
+    ],
+    "keywords_es": [
+      "yermo capital", "washington", "proyecto pureza", "lyons", "rnc", "california", "new vegas", "enclave"
+    ],
+    "content": "Through the Bunker Hill trade caravans, MacCready, and the Brotherhood of Steel, word reaches us from far beyond the Commonwealth: ten years ago (2277) in the Capital Wasteland (Washington, D.C.), Elder Lyons's Brotherhood defeated the Enclave and activated Project Purity to give free clean water—very different from young Elder Maxson's current militaristic crusade. And traders from the far west bring stories of the New California Republic (NCR) and the neon lights of New Vegas in the Mojave."
+  }
+]

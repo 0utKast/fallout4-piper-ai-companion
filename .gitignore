@@ -1,0 +1,26 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Runtime logs, secrets & generated local caches
+**/bridge/logs/
+**/bridge/state/barks_cache_*/
+**/bridge/state/lore_index.sqlite*
+**/bridge/state/*.sqlite*
+**/bridge/state/*.json
+**/bridge/state/hud_layout.json
+**/bridge/models/
+**/bridge/voice_samples/
+**/bridge/tools/
+**/papyrus_out/
+**/assets/
+*.log
+*.jsonl
+*.sqlite
+*.sqlite3
+*_custom.json
+persona_custom.md
+.env
