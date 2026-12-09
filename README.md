@@ -12,7 +12,7 @@
 > - 🇺🇸 **[English Documentation (Features, Architecture & Installation)](#english-documentation)**
 > - 🇪🇸 **[Documentación en Español (Características, Arquitectura e Instalación)](#documentación-en-español)**
 > - 📦 **[Download on Nexus Mods (Fallout 4 Mod #110997)](https://www.nexusmods.com/fallout4/mods/110997)**
-> - 🌐 **[Official Hub & Releases / Portal Oficial — 0utkast.github.io](https://0utkast.github.io/)**
+> - 🌐 **[Official Hub & Releases / Portal Oficial — videotutoriales.com](https://videotutoriales.com/)**
 
 ---
 
@@ -126,5 +126,5 @@ flowchart LR
 ## 📜 Open Modding Policy, Universal Compatibility & Credits
 - **100% Open Permissions (MIT License):** Free to study, modify, translate, and redistribute with attribution.
 - **Universal Fallout 4 Compatibility:** Compiled with `HEDR v1.0` and `BA2 Version 1` (`GNRL v1`), zero F4SE and zero Creation Club dependencies — compatible out of the box with **`1.10.163`**, **`1.10.980+` (Next-Gen / AE)**, and **Fallout 4 VR**.
-- **Hub & Releases:** [0utkast.github.io](https://0utkast.github.io/) | [Nexus Mods (#110997)](https://www.nexusmods.com/fallout4/mods/110997)
+- **Hub & Releases:** [videotutoriales.com](https://videotutoriales.com/) | [Nexus Mods (#110997)](https://www.nexusmods.com/fallout4/mods/110997)
 - **Full Attribution:** See **[CREDITS.md](CREDITS.md)** for full credits to **Bagomojo (`rdr2-companion`)**, **Kokoro-ONNX / Kokoro-82M**, **Ollama / Qwen2.5**, **KoboldCpp**, **faster-whisper**, **eSpeak NG**, and **Bethesda Game Studios**.
