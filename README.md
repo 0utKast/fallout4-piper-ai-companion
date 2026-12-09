@@ -3,7 +3,7 @@
 ### Expansión de Compañera con IA Generativa, Voz 3D/2D y Sentidos de Mundo Vivo 100% Local (Ediciones en Inglés y Español)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT%20%28Open%20Permissions%29-brightgreen.svg)](LICENSE)
-[![Version: v2.0.33](https://img.shields.io/badge/Version-v2.0.33-blue.svg)](https://www.nexusmods.com/fallout4/mods/110997)
+[![Version: v2.1.0](https://img.shields.io/badge/Version-v2.1.0-blue.svg)](https://www.nexusmods.com/fallout4/mods/110997)
 [![Fallout 4 Compatibility](https://img.shields.io/badge/Fallout%204-1.10.163%20%2B%20Next--Gen%2FAE%20%2B%20VR-blue.svg)](#universal-compatibility)
 [![100% Local AI](https://img.shields.io/badge/AI%20%26%20Voice-100%25%20Local%20%28Zero%20Cloud%20%2F%20%240%20Cost%29-orange.svg)](#quick-installation)
 [![Zero F4SE / Zero CC](https://img.shields.io/badge/Dependencies-Zero%20F4SE%20%2F%20Zero%20CC-success.svg)](#universal-compatibility)
@@ -24,24 +24,28 @@
 
 ---
 
-## 2. Key Features (`v2.0.33`)
+## 2. Key Features (`v2.1.0`)
 
 1. **100% Non-Invasive Vanilla Piper Integration (`PiperCompanionAI.esp`):**
    - Attaches a lightweight background telemetry quest (`PiperCompanionSensorScript`) and `PiperVoiceDriverScript` to vanilla Piper (`0x00002F1F` in `Fallout4.esm`) **without touching her base `NPC_` (`0x00002F1E`) or `ACHR` records**.
    - **Zero conflicts** with Piper appearance overhauls, outfit replacers, vanilla quests (*Story of the Century*, *In Sheep's Clothing*), or affinity scenes.
-2. **True 3D In-Game `.fuz` Clause Streaming & Lip-Sync Modes (`v2.0.31+`):**
+2. **Persistent Completed-Quest Outcome Memory & Silent Background Reflection (`v2.1.0`):**
+   - Automatically records completed Fallout 4 quests (Vanilla, DLC, and mod quests) along with their exact final-stage `CNAM` journal outcome in persistent memory (`piper.json`).
+   - Uses native vanilla `OnMenuOpenCloseEvent` triggers (menus & loading screens, **zero F4SE**) to run a quiet behind-the-scenes LLM reflection pass (`prompts/reflect.md`) that updates Piper's formed opinion of the player, Commonwealth world outlook, faction views, and reporter's field notes—immediately yielding/aborting if live gameplay speech or chat arrives.
+   - Inspect, edit, or trigger reflections anytime from the **`Memory & Views`** tab in `edit_piper_lore.py`, or toggle via HUD Settings.
+3. **True 3D In-Game `.fuz` Clause Streaming & Lip-Sync Modes (`v2.0.31+`):**
    - Real-time clause streaming from local LLM to TTS to 4 rotating in-game `.fuz` slots (`lip_sync.py`), supporting selectable lip-sync modes (`non_combat`, `chat_only` default, or `waveform` fastest) as well as 2D audio fallback.
    - Pre-cached neural combat/ambient voice barks (`0.00s` latency) bundled in `PiperCompanionAI - Main.ba2`.
-3. **Granular Enemy Identification for Vanilla & Modded NPCs (`v2.0.33`):**
+4. **Granular Enemy Identification for Vanilla & Modded NPCs (`v2.0.33`):**
    - `PiperCompanionSensorScript.psc` probes **13 vanilla Fallout 4 enemy and political factions**, Power Armor status (`IsInPowerArmor`), and equipped weapons on nearby enemies, combat events, and kills.
    - `fo4_resolver.py` extracts `SHRT` short names and resolves **3-pass `TPLT` template inheritance** across installed load-order plugins, combined with a multi-layer label fallback (*Name/Template -> Faction -> Non-Human Race -> Power Armor / Weapon -> hostile enemy*) so Piper never calls modded `HumanRace` enemies `"Human"`.
-4. **Active Quest, Step & Location-Convergence Awareness (`quest_awareness.py` + `quest_db.json`):**
+5. **Active Quest, Step & Location-Convergence Awareness (`quest_awareness.py` + `quest_db.json`):**
    - Tracks active Pip-Boy quests, stages, objectives, and dynamic `<Alias=...>` targets across **all 274 playable Vanilla + DLC quests** AND **modded quests** (`Sim Settlements 2`, `Heather Casdin`, `Companion Ivy`, etc.).
    - Optional live lookup against the **Sim Settlements 2 Wiki** and **Fallout Wiki** with instant `0.00s` *"Checking my notes"* voice filler and local SQLite caching.
-5. **4-Slot Squad Companion Perception & Deep Lore Studio:**
+6. **4-Slot Squad Companion Perception & Deep Lore Studio:**
    - Tracks up to 4 simultaneous squad companions (`Heather Casdin`, `Companion Ivy`, `Jake` from *Sim Settlements 2*, `Lucy MacLean`, plus vanilla companions) and perceives their live HP, bleedout, targets, weapons, Power Armor, stealth, and actions.
    - Built-in scrollable **Character, Lore & Prompt Studio** (`edit_piper_lore.py`) + **Persistent SQLite Lore RAG** (`lore_rag.py`) + **Movable In-Game Pip-Boy Comms HUD (`F8` / Favorites)** + local CPU microphone STT (`faster-whisper`).
-6. **Ethical Open-Source Voice Policy:**
+7. **Ethical Open-Source Voice Policy:**
    - All vanilla Fallout 4 quests and dialogue keep Piper's original official audio untouched.
    - New generative AI conversations use our custom open-source **`piper_blend`** profile (`55% af_nicole + 30% af_sarah + 15% af_heart`) via **Kokoro-ONNX (Apache 2.0)**, or any local TTS loaded in **KoboldCpp** (`audio.cpp` / `Qwen3-TTS`). Zero unauthorized voice clones are used or distributed.
 
@@ -108,7 +112,8 @@ flowchart LR
 ## 1. Descripción General
 **Piper Wright (*Publick Occurrences*) — Expansión de Compañera con IA Generativa y Voz 100% Local** amplía a la **Piper Wright** original de **Fallout 4** y **Fallout 4 VR** con **diálogo de IA generativa en tiempo real, síntesis de voz 3D `.fuz`/`.lip` y 2D cláusula a cláusula, micrófono local (`faster-whisper`), conciencia de misiones activas y wikis, percepción de escuadrón (4 compañeros) y sentidos completos del mundo vivo**, manteniendo **100% intactas todas sus misiones originales, escenas de afinidad y mods de apariencia**.
 
-## 2. Novedades Clave (`v2.0.33`)
+## 2. Novedades Clave (`v2.1.0`)
+- **Memoria persistente de misiones y reflexión silenciosa (`v2.1.0`):** Registra automáticamente misiones completadas con el desenlace `CNAM` de su etapa final y ejecuta una reflexión silenciosa en segundo plano durante menús o pantallas de carga (`OnMenuOpenCloseEvent`, cero F4SE) para actualizar la opinión formada sobre el jugador, posturas ante facciones y notas de campo — editable y ejecutable manualmente en la pestaña **`Memoria y Opiniones`** del Estudio de Lore.
 - **Identificación granular de enemigos (`v2.0.33`):** `PiperCompanionSensorScript.psc` consulta **13 facciones hostiles/políticas del juego base**, estado de servoarmadura (`IsInPowerArmor`) y arma equipada; `fo4_resolver.py` añade extracción `SHRT` y **herencia `TPLT` en 3 pasadas** sobre los plugins instalados para identificar enemigos de mods basados en `HumanRace` sin llamarlos nunca `"Humano"`.
 - **Streaming 3D `.fuz`/`.lip` ultrarrápido (`v2.0.31+`):** Selector de modo de lip-sync (`non_combat`, `chat_only` por defecto o `waveform`) con streaming de cláusulas entre LLM y TTS.
 - **Integración 100% no invasiva (`PiperCompanionAI.esp`):** Cero ediciones sobre el `NPC_` o `ACHR` base de Piper; cero dependencias de `F4SE` o Creation Club.

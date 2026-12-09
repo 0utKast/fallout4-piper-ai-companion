@@ -1,6 +1,7 @@
 """Memoria episódica entre sesiones, Borrar Memoria y Restablecimiento de Fábrica para Piper Wright."""
 
 import json
+import re
 import threading
 import urllib.request
 from datetime import datetime, timezone
@@ -16,8 +17,12 @@ HERE = Path(__file__).parent
 LOG_DIR = HERE / "logs"
 GLOBAL_DIR = Path.home() / ".piper_ai_bridge"
 RECAP_RULES = HERE / "prompts" / "recap.md"
+REFLECT_RULES = HERE / "prompts" / "reflect.md"
 SESSION_GAP_S = 20 * 60
 JOURNAL_MAX = 15
+JOURNAL_PROMPT_MAX = 10
+COMPLETED_QUESTS_MAX = 30
+FACTION_VIEWS_MAX = 6
 USED_LINES_MAX = 50
 _lock = threading.Lock()
 
@@ -57,6 +62,139 @@ RECAP_SCHEMA = {
     "required": ["session_summary", "journal", "trust_delta", "respect_delta"],
     "additionalProperties": False,
 }
+
+REFLECTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "player_opinion": {
+            "type": "string",
+            "description": "1 o 2 frases cortas en primera persona sobre la opinión formada del jugador.",
+        },
+        "world_outlook": {
+            "type": "string",
+            "description": "1 frase corta en primera persona sobre cómo percibe Piper la Commonwealth ahora.",
+        },
+        "faction_views": {
+            "type": "object",
+            "description": "Hasta 6 facciones relevantes mapeadas a opiniones breves en primera persona.",
+        },
+        "journal": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Notas de campo consolidadas en primera persona (máx. 10 frases cortas).",
+        },
+        "trust_delta": {"type": "integer", "enum": [-2, -1, 0, 1, 2]},
+        "respect_delta": {"type": "integer", "enum": [-2, -1, 0, 1, 2]},
+    },
+    "required": ["player_opinion", "world_outlook", "faction_views", "journal", "trust_delta", "respect_delta"],
+    "additionalProperties": False,
+}
+
+
+def ensure_memory_schema(state: dict) -> dict:
+    """Garantiza campos compatibles de memoria persistente de misiones y opiniones."""
+    if not isinstance(state, dict):
+        state = {}
+    out = dict(state)
+    out.setdefault("trust", 60)
+    out.setdefault("respect", 55)
+    out.setdefault("affinity", 500)
+    out.setdefault("story_flags", [])
+    out.setdefault("journal", list(DEFAULT_FRESH_JOURNAL_ES))
+    if not isinstance(out.get("completed_quests"), list):
+        out["completed_quests"] = []
+    if not isinstance(out.get("player_opinion"), str):
+        out["player_opinion"] = ""
+    if not isinstance(out.get("faction_views"), dict):
+        out["faction_views"] = {}
+    if not isinstance(out.get("world_outlook"), str):
+        out["world_outlook"] = ""
+    if not isinstance(out.get("last_reflection_at"), str):
+        out["last_reflection_at"] = ""
+    try:
+        out["reflection_count"] = int(out.get("reflection_count") or 0)
+    except Exception:
+        out["reflection_count"] = 0
+    if not isinstance(out.get("reflected_through"), str):
+        out["reflected_through"] = ""
+    return out
+
+
+def record_completed_quest(
+    state: dict,
+    quest_entry: dict,
+    is_baseline: bool = False,
+) -> tuple[dict, bool]:
+    """Registra una misión completada y su desenlace evitando duplicados; devuelve (estado, hubo_cambios)."""
+    st = ensure_memory_schema(state)
+    if not isinstance(quest_entry, dict):
+        return st, False
+    q_key = str(quest_entry.get("quest_key") or "").strip()
+    title = str(quest_entry.get("title") or "").strip()
+    if not title:
+        return st, False
+    outcome = str(quest_entry.get("outcome") or "").strip()[:220]
+    stage = int(quest_entry.get("stage") or 0)
+    category = str(quest_entry.get("category") or "Misión").strip()
+    location = str(quest_entry.get("location") or "").strip()[:80]
+    day = int(quest_entry.get("day") or 0)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    quests = [dict(q) for q in st["completed_quests"] if isinstance(q, dict)]
+    title_low = title.lower()
+    for idx, existing in enumerate(quests):
+        ex_key = str(existing.get("quest_key") or "").strip()
+        ex_title = str(existing.get("title") or "").strip().lower()
+        if (q_key and ex_key == q_key) or (ex_title == title_low):
+            old_stage = int(existing.get("stage") or 0)
+            old_out = str(existing.get("outcome") or "").strip()
+            if stage > old_stage or (outcome and outcome != old_out and not old_out):
+                existing["stage"] = max(stage, old_stage)
+                if outcome:
+                    existing["outcome"] = outcome
+                if location and not existing.get("location"):
+                    existing["location"] = location
+                if not is_baseline:
+                    existing["reflected"] = False
+                quests[idx] = existing
+                st["completed_quests"] = quests[-COMPLETED_QUESTS_MAX:]
+                return st, True
+            return st, False
+
+    quests.append(
+        {
+            "quest_key": q_key or title_low[:40],
+            "title": title[:120],
+            "category": category,
+            "stage": stage,
+            "outcome": outcome,
+            "location": location,
+            "day": day,
+            "recorded_at": now_iso,
+            "baseline": bool(is_baseline),
+            "reflected": bool(is_baseline),
+        }
+    )
+    st["completed_quests"] = quests[-COMPLETED_QUESTS_MAX:]
+    return st, True
+
+
+def _parse_llm_json(raw_text: str) -> dict:
+    txt = (raw_text or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.S | re.I).strip()
+    try:
+        parsed = json.loads(txt)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    m = re.search(r"\{.*\}", txt, flags=re.S)
+    if m:
+        parsed = json.loads(m.group(0))
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("La respuesta de reflexión no contiene JSON válido")
 
 
 def _at(entry: dict) -> float:
@@ -195,6 +333,185 @@ def recap(state: dict, turns: list[dict], model: str | None = None) -> dict:
     return state
 
 
+def _call_reflection_llm(messages: list[dict], model: str | None = None) -> dict:
+    cfg = personas.current()
+    model_name = model or cfg["ollama_model"]
+    llm_backend = cfg.get("llm_backend", "auto")
+    kobold_url = str(cfg.get("koboldcpp_url", "http://127.0.0.1:5001") or "http://127.0.0.1:5001").rstrip("/")
+
+    def _run_kobold() -> dict:
+        payload = {
+            "messages": messages,
+            "max_tokens": 320,
+            "temperature": 0.45,
+            "response_format": {"type": "json_object"},
+            "stream": False,
+        }
+        req = urllib.request.Request(
+            f"{kobold_url}/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=25.0) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        return _parse_llm_json(raw["choices"][0]["message"]["content"])
+
+    if llm_backend == "koboldcpp":
+        return _run_kobold()
+
+    payload = {
+        "model": model_name,
+        "messages": messages,
+        "format": REFLECTION_SCHEMA,
+        "stream": False,
+        "keep_alive": -1,
+        "options": {"temperature": 0.45, "repeat_penalty": 1.15, "num_ctx": 4096, "num_predict": 320},
+    }
+    req = urllib.request.Request(
+        f"{OLLAMA_URL}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25.0) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        return _parse_llm_json(raw["message"]["content"])
+    except Exception:
+        if llm_backend == "auto":
+            return _run_kobold()
+        raise
+
+
+def reflect_background(
+    state: dict,
+    turns: list[dict] | None = None,
+    abort_event: threading.Event | None = None,
+    model: str | None = None,
+) -> tuple[dict, dict]:
+    """Ejecuta una reflexión silenciosa en segundo plano para actualizar opinión sobre el jugador, facciones y diario."""
+    if abort_event is not None and abort_event.is_set():
+        raise InterruptedError("Reflexión cancelada antes de iniciar")
+
+    st = ensure_memory_schema(state)
+    turns_list = list(turns or [])
+    rules_txt = (
+        REFLECT_RULES.read_text(encoding="utf-8").rstrip()
+        if REFLECT_RULES.is_file()
+        else RECAP_RULES.read_text(encoding="utf-8").rstrip()
+    )
+    system = rules_txt + "\n\n# Persona\n\n" + persona_text()
+
+    existing_dossier = {
+        "affinity": st.get("affinity", 500),
+        "story_flags": st.get("story_flags") or [],
+        "trust": st.get("trust", 60),
+        "respect": st.get("respect", 55),
+        "player_opinion": st.get("player_opinion", ""),
+        "world_outlook": st.get("world_outlook", ""),
+        "faction_views": st.get("faction_views", {}),
+        "journal": (st.get("journal") or [])[-JOURNAL_PROMPT_MAX:],
+    }
+    completed_brief = [
+        {
+            "title": q.get("title", ""),
+            "outcome": q.get("outcome", ""),
+            "location": q.get("location", ""),
+            "new": not bool(q.get("reflected")),
+        }
+        for q in (st.get("completed_quests") or [])[-12:]
+    ]
+    recent_activity = _transcript(turns_list[-40:]) if turns_list else "(Sin nuevos turnos de diálogo desde la última revisión.)"
+    body = (
+        "EXISTING_DOSSIER\n"
+        + json.dumps(existing_dossier, indent=1, ensure_ascii=False)
+        + "\n\nCOMPLETED_QUESTS\n"
+        + json.dumps(completed_brief, indent=1, ensure_ascii=False)
+        + "\n\nRECENT_ACTIVITY\n"
+        + recent_activity
+    )
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": body},
+    ]
+
+    r = _call_reflection_llm(messages, model=model)
+    if abort_event is not None and abort_event.is_set():
+        raise InterruptedError("Reflexión abortada por evento prioritario del jugador")
+
+    p_op = re.sub(r"\s+", " ", str(r.get("player_opinion") or st.get("player_opinion") or "")).strip()[:240]
+    w_out = re.sub(r"\s+", " ", str(r.get("world_outlook") or st.get("world_outlook") or "")).strip()[:180]
+
+    raw_factions = r.get("faction_views")
+    clean_factions: dict[str, str] = {}
+    if isinstance(raw_factions, dict):
+        for fk, fv in list(raw_factions.items()):
+            k_clean = re.sub(r"\s+", " ", str(fk or "")).strip()[:48]
+            v_clean = re.sub(r"\s+", " ", str(fv or "")).strip()[:160]
+            if k_clean and v_clean:
+                clean_factions[k_clean] = v_clean
+            if len(clean_factions) >= FACTION_VIEWS_MAX:
+                break
+    elif isinstance(st.get("faction_views"), dict):
+        clean_factions = dict(list(st["faction_views"].items())[:FACTION_VIEWS_MAX])
+
+    raw_journal = r.get("journal")
+    if isinstance(raw_journal, list) and any(str(j).strip() for j in raw_journal):
+        clean_journal = [re.sub(r"\s+", " ", str(j)).strip()[:160] for j in raw_journal if str(j).strip()][-JOURNAL_PROMPT_MAX:]
+    else:
+        clean_journal = list(st.get("journal") or DEFAULT_FRESH_JOURNAL_ES)[-JOURNAL_PROMPT_MAX:]
+
+    try:
+        t_delta = max(-2, min(2, int(r.get("trust_delta", 0))))
+    except Exception:
+        t_delta = 0
+    try:
+        r_delta = max(-2, min(2, int(r.get("respect_delta", 0))))
+    except Exception:
+        r_delta = 0
+
+    st["trust"] = max(0, min(100, int(st.get("trust", 60)) + t_delta))
+    st["respect"] = max(0, min(100, int(st.get("respect", 55)) + r_delta))
+    st["player_opinion"] = p_op
+    st["world_outlook"] = w_out
+    st["faction_views"] = clean_factions
+    st["journal"] = clean_journal
+    for q in st["completed_quests"]:
+        if isinstance(q, dict):
+            q["reflected"] = True
+    now_iso = datetime.now(timezone.utc).isoformat()
+    st["last_reflection_at"] = now_iso
+    st["reflection_count"] = int(st.get("reflection_count") or 0) + 1
+    if turns_list and turns_list[-1].get("at"):
+        st["reflected_through"] = str(turns_list[-1]["at"])
+    else:
+        st["reflected_through"] = now_iso
+
+    LOG_DIR.mkdir(exist_ok=True)
+    with (LOG_DIR / "reflections.jsonl").open("a", encoding="utf-8") as f:
+        f.write(
+            json.dumps(
+                {
+                    "at": now_iso,
+                    "turns": len(turns_list),
+                    "completed_quests_count": len(st["completed_quests"]),
+                    "reflection": {
+                        "player_opinion": p_op,
+                        "world_outlook": w_out,
+                        "faction_views": clean_factions,
+                        "journal_count": len(clean_journal),
+                        "trust_delta": t_delta,
+                        "respect_delta": r_delta,
+                    },
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+    return st, r
+
+
 def since_last_session(state: dict) -> str:
     last = state.get("last_session")
     if not last:
@@ -240,6 +557,13 @@ def clear_episodic_memory(preserve_progression: bool = True) -> dict:
             "newspaper": "Publick Occurrences (Diamond City)",
             "player_title": "Azul (Único Superviviente del Refugio 111)",
             "journal": list(DEFAULT_FRESH_JOURNAL_ES),
+            "completed_quests": [],
+            "player_opinion": "",
+            "faction_views": {},
+            "world_outlook": "",
+            "last_reflection_at": "",
+            "reflection_count": 0,
+            "reflected_through": "",
             "used_lines": [],
             "sessions": 0,
         }

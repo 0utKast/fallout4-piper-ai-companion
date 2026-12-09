@@ -1,8 +1,8 @@
 # Credits, Licenses & Open Modding Policy / Créditos, Licencias y Política de Modding Abierto
 
 **Mod Title:** Piper Wright (Publick Occurrences) — All Local Generative AI & Voice Companion Expansion  
-**Version:** `v2.0.33`  
-**Portal:** [https://0utkast.github.io/](https://0utkast.github.io/)  
+**Version:** `v2.1.0`  
+**Portal:** [https://videotutoriales.com/](https://videotutoriales.com/)  
 **Repository:** [https://github.com/0utKast/fallout4-piper-ai-companion](https://github.com/0utKast/fallout4-piper-ai-companion)  
 **Nexus Mods:** [https://www.nexusmods.com/fallout4/mods/110997](https://www.nexusmods.com/fallout4/mods/110997)  
 **License:** **MIT License / 100% Open Modding Permissions**
@@ -31,4 +31,4 @@
 | **Local Speech-to-Text (`faster-whisper`)** | **SYSTRAN / Guillaume Klein** | **MIT License** | https://github.com/SYSTRAN/faster-whisper |
 | **Phonemizer Backend (`eSpeak NG`)** | **eSpeak NG Contributors** | **GPLv3** | https://github.com/espeak-ng/espeak-ng |
 | **Fallout 4 Base Game Character & Lore** | **Bethesda Game Studios** (`Fallout4.esm`) | Official Base Game | Piper Wright, Nat Wright, Diamond City & *Publick Occurrences* |
-| **Mod Engineering, Non-Invasive `.esp`/`.ba2` Builder, Quest & World Senses, 3D `.fuz` Streaming & UI** | **OutKast (`0utKast`) & Antigravity** | **MIT License (100% Open Permissions)** | https://0utkast.github.io/ |
+| **Mod Engineering, Non-Invasive `.esp`/`.ba2` Builder, Quest & World Senses, 3D `.fuz` Streaming & UI** | **OutKast (`0utKast`) & Antigravity** | **MIT License** (100% Open Permissions) | https://videotutoriales.com/ |

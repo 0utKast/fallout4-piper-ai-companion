@@ -1019,3 +1019,43 @@ def lookup_wiki_notes(
         _cache_put(cache_key, search_term, result_txt)
         print(f"[WikiSearch] Retrieved press notes for '{search_term}' ({len(result_txt)} chars).", flush=True)
     return result_txt
+
+
+def resolve_completed_quest(
+    pcode: int,
+    raw_fid: int,
+    final_stage: int,
+    loc_name: str = "",
+    in_game_day: int = 0,
+) -> dict | None:
+    """Resolves a completed Fallout 4 quest and extracts its stage CNAM outcome text."""
+    qrec = _lookup_quest_record(int(pcode), int(raw_fid))
+    if not qrec:
+        return None
+    title = (qrec.get("title") or "").strip()
+    if not title or len(title) < 2:
+        return None
+
+    stages_dict = qrec.get("stages") or {}
+    outcome = ""
+    if str(final_stage) in stages_dict:
+        outcome = _clean_engine_tags(stages_dict[str(final_stage)], {})
+    if not outcome and stages_dict:
+        stage_nums = sorted(int(k) for k in stages_dict.keys() if str(k).isdigit())
+        if stage_nums:
+            cand = [s for s in stage_nums if s <= int(final_stage)]
+            pick_stage = cand[-1] if cand else stage_nums[-1]
+            outcome = _clean_engine_tags(stages_dict.get(str(pick_stage), ""), {})
+    if not outcome:
+        outcome = f"Completed at stage {int(final_stage)}" if int(final_stage) > 0 else "Completed"
+
+    quest_key = f"{int(pcode)}:{int(raw_fid) & 0xFFFFFF:06X}"
+    return {
+        "quest_key": quest_key,
+        "title": title[:120],
+        "category": (qrec.get("category") or "Quest").strip(),
+        "stage": int(final_stage),
+        "outcome": outcome[:220],
+        "location": (loc_name or "").strip()[:80],
+        "day": int(in_game_day or 0),
+    }

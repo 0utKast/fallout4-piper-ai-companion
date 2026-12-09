@@ -1665,6 +1665,39 @@ class SubtitleHUD:
                 )
                 s_btn_wiki.pack(side="left", fill="x", expand=True)
 
+                row_reflect = tk.Frame(sec_name, bg="#0D1911")
+                row_reflect.pack(side="top", fill="x", pady=3)
+                tk.Label(
+                    row_reflect,
+                    text="Reflexión Silenciosa en Menús:",
+                    font=("Consolas", 10, "bold"),
+                    fg="#E8F5E9",
+                    bg="#0D1911",
+                    width=28,
+                    anchor="w",
+                ).pack(side="left")
+
+                def _toggle_bg_reflection() -> None:
+                    cur_rf = bool(personas.current().get("enable_background_reflection", True))
+                    new_rf = not cur_rf
+                    personas.save_user_override("enable_background_reflection", "yes" if new_rf else "no")
+                    s_status_var.set(
+                        "Reflexión Silenciosa ACTIVADA: Piper actualiza opinión y facciones en menús/pantallas de carga."
+                        if new_rf
+                        else "Reflexión Silenciosa DESACTIVADA: Solo registra misiones completadas sin LLM."
+                    )
+                    _notify_ui_sync()
+
+                s_btn_reflect = tk.Button(
+                    row_reflect,
+                    font=("Consolas", 10, "bold"),
+                    relief="flat",
+                    padx=12,
+                    pady=4,
+                    command=_toggle_bg_reflection,
+                )
+                s_btn_reflect.pack(side="left", fill="x", expand=True)
+
                 row_vlog = tk.Frame(sec_name, bg="#0D1911")
                 row_vlog.pack(side="top", fill="x", pady=3)
                 tk.Label(
@@ -2185,6 +2218,14 @@ class SubtitleHUD:
                         else " 📴 Consulta en Vivo Fallout y SS2 Wiki: NO (100% Offline Local) ",
                         fg="#08110B" if ws else "#FFD54F",
                         bg="#26FF7E" if ws else "#13261A",
+                    )
+                    rf = bool(cfg_s.get("enable_background_reflection", True))
+                    s_btn_reflect.config(
+                        text=" 🧠 Reflexión Silenciosa en Menús/Carga: SÍ (Actualiza Opinión y Facciones) "
+                        if rf
+                        else " 🧠 Reflexión Silenciosa en Menús/Carga: NO (Solo Guarda Misiones) ",
+                        fg="#08110B" if rf else "#FFD54F",
+                        bg="#26FF7E" if rf else "#13261A",
                     )
                     vl = bool(cfg_s.get("verbose_logging", False))
                     s_btn_vlog.config(

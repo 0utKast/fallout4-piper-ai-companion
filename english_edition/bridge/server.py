@@ -11,6 +11,7 @@ import random
 import re
 import threading
 import time
+import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,7 +24,7 @@ import prompt
 import quest_awareness
 from barks import is_bark_event, pick_bark_text, pick_checking_notes_bark
 from decide import FALLBACK_ACTION, Result, decide, ensure_ollama_running, get_kobold_model_name, will_use_kobold_llm
-from fo4_resolver import build_or_load_forms_db, enrich_papyrus_snapshot
+from fo4_resolver import build_or_load_forms_db, enrich_papyrus_snapshot, resolve_fid
 from hud_subtitle import SubtitleHUD
 from lore_rag import get_lore_rag
 from stt_local import VoiceInputController
@@ -82,6 +83,13 @@ DEFAULT_STATE = {
         "I founded Publick Occurrences in Diamond City after handmade investigative posters saved my hometown from my father's killer, Captain Mayburn.",
         "After Mayor McDonough locked me out of Diamond City for publishing 'The Synthetic Truth', I met Blue from Vault 111 at the gates—and now we're chasing the biggest story in the Commonwealth together.",
     ],
+    "completed_quests": [],
+    "player_opinion": "",
+    "faction_views": {},
+    "world_outlook": "",
+    "last_reflection_at": "",
+    "reflection_count": 0,
+    "reflected_through": "",
     "sessions": 0,
 }
 
@@ -307,14 +315,14 @@ def load_state() -> dict:
                     continue
                 if sf == LEGACY_GLOBAL_STATE_FILE and _looks_spanish_state(raw):
                     continue
-                loaded = {**DEFAULT_STATE, **raw}
+                loaded = memory.ensure_memory_schema({**DEFAULT_STATE, **raw})
                 loaded, changed = _scrub_legacy_journal(loaded)
                 if changed or sf != STATE_FILE or not GLOBAL_STATE_FILE.exists():
                     save_state(loaded)
                 return loaded
         except Exception:
             continue
-    return dict(DEFAULT_STATE)
+    return memory.ensure_memory_schema(dict(DEFAULT_STATE))
 
 
 def save_state(state: dict) -> None:
@@ -334,7 +342,10 @@ def apply_decision(state: dict, d: dict) -> dict:
 
 
 def _clear_live_memory_state(hud: SubtitleHUD | None = None) -> None:
-    global greeted
+    global greeted, _unreflected_quests, _unreflected_turns
+    _reflection_abort_ev.set()
+    _unreflected_quests = 0
+    _unreflected_turns = 0
     chat_history.clear()
     said_lately.clear()
     recent_styles.clear()
@@ -352,7 +363,10 @@ def _clear_live_memory_state(hud: SubtitleHUD | None = None) -> None:
 
 
 def _factory_reset_live_state(hud: SubtitleHUD | None = None) -> None:
-    global greeted
+    global greeted, _unreflected_quests, _unreflected_turns
+    _reflection_abort_ev.set()
+    _unreflected_quests = 0
+    _unreflected_turns = 0
     chat_history.clear()
     said_lately.clear()
     recent_styles.clear()
@@ -369,6 +383,209 @@ def _factory_reset_live_state(hud: SubtitleHUD | None = None) -> None:
             "",
             "--- 🏭 Factory Reset complete: Memory, Lore Cards, Persona, Prompt Directives & Settings restored to defaults! ---",
         )
+
+
+_menu_state: dict = {"in_menu": False, "menu": "", "opened_mono": 0.0}
+_reflection_lock = threading.Lock()
+_reflection_running = False
+_reflection_abort_ev = threading.Event()
+_last_reflection_mono = 0.0
+_unreflected_quests = 0
+_unreflected_turns = 0
+
+
+def _send_kobold_abort(kobold_url: str) -> None:
+    try:
+        req = urllib.request.Request(
+            f"{kobold_url.rstrip('/')}/api/extra/abort",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=0.6):
+            pass
+    except Exception:
+        pass
+
+
+def _abort_background_reflection_if_running(cfg: dict | None = None) -> None:
+    if not _reflection_running:
+        return
+    _reflection_abort_ev.set()
+    cfg_use = cfg or personas.current()
+    if will_use_kobold_llm(cfg_use):
+        kurl = str(cfg_use.get("koboldcpp_url", "http://127.0.0.1:5001") or "http://127.0.0.1:5001")
+        threading.Thread(target=_send_kobold_abort, args=(kurl,), daemon=True).start()
+
+
+def _handle_completed_quest_marker(q_data: dict) -> dict | None:
+    global _unreflected_quests
+    if not isinstance(q_data, dict):
+        return None
+    try:
+        pcode = int(q_data.get("p") or 0)
+        raw_fid = int(q_data.get("fid") or 0)
+        stage = int(q_data.get("st") or 0)
+        loc_fid = int(q_data.get("loc_fid") or 0)
+        day_val = int(q_data.get("day") or 0)
+        is_baseline = bool(q_data.get("baseline", False))
+    except Exception:
+        return None
+    if not raw_fid:
+        return None
+    loc_name = ""
+    if loc_fid:
+        loc_name = resolve_fid(loc_fid, "")
+    if not loc_name:
+        loc_name = (last_live_snapshot.get("world") or {}).get("location") or last_live_snapshot.get("location_name") or ""
+    q_entry = quest_awareness.resolve_completed_quest(pcode, raw_fid, stage, loc_name=loc_name, in_game_day=day_val)
+    if not q_entry:
+        return None
+    with memory._lock:
+        st, changed = memory.record_completed_quest(load_state(), q_entry, is_baseline=is_baseline)
+        if changed:
+            save_state(st)
+    if changed:
+        if not is_baseline:
+            _unreflected_quests += 1
+        tag = "baseline" if is_baseline else "completed"
+        print(f"[QuestDone] ({tag}) Recorded '{q_entry['title']}' -> {q_entry['outcome']}", flush=True)
+        diag_log.emit(
+            "0.QUEST_COMPLETED",
+            f"mode={tag} title={q_entry['title']!r} stage={stage} outcome={q_entry['outcome']!r}",
+            event="quest_completed",
+        )
+        return q_entry
+    return None
+
+
+def _run_reflection_worker(reason: str, force: bool = False) -> dict:
+    global _reflection_running, _last_reflection_mono, _unreflected_quests, _unreflected_turns
+    t0 = time.perf_counter()
+    acquired_decide = False
+    try:
+        acquired_decide = _decide_lock.acquire(blocking=bool(force), timeout=(4.0 if force else -1))
+        if not acquired_decide:
+            return {"ok": False, "skipped": "decide_lock_busy"}
+        if _reflection_abort_ev.is_set() and not force:
+            return {"ok": False, "skipped": "aborted_before_llm"}
+
+        with memory._lock:
+            cur_st = load_state()
+        since_stamp = str(cur_st.get("reflected_through") or "")
+        recent_turns = memory.turns_after(since_stamp) if since_stamp else memory.turns_after("")
+        if not recent_turns and not (cur_st.get("completed_quests") or []) and not force:
+            return {"ok": False, "skipped": "no_new_material"}
+
+        updated_st, reflection_out = memory.reflect_background(
+            cur_st,
+            turns=recent_turns[-40:],
+            abort_event=(None if force else _reflection_abort_ev),
+        )
+        if _reflection_abort_ev.is_set() and not force:
+            return {"ok": False, "skipped": "aborted_after_llm"}
+
+        with memory._lock:
+            latest_st = load_state()
+            latest_st["player_opinion"] = updated_st.get("player_opinion", "")
+            latest_st["world_outlook"] = updated_st.get("world_outlook", "")
+            latest_st["faction_views"] = updated_st.get("faction_views", {})
+            latest_st["journal"] = updated_st.get("journal", [])
+            latest_st["trust"] = updated_st.get("trust", latest_st.get("trust", 60))
+            latest_st["respect"] = updated_st.get("respect", latest_st.get("respect", 55))
+            latest_st["last_reflection_at"] = updated_st.get("last_reflection_at", "")
+            latest_st["reflection_count"] = updated_st.get("reflection_count", 0)
+            latest_st["reflected_through"] = updated_st.get("reflected_through", "")
+            for q in latest_st.get("completed_quests") or []:
+                if isinstance(q, dict):
+                    q["reflected"] = True
+            save_state(latest_st)
+
+        _last_reflection_mono = time.monotonic()
+        _unreflected_quests = 0
+        _unreflected_turns = 0
+        ms = int(round((time.perf_counter() - t0) * 1000.0))
+        print(
+            f"[Reflect] Updated persistent memory & views ({reason}, {ms} ms, quests={len(latest_st.get('completed_quests') or [])}, factions={len(latest_st.get('faction_views') or {})}).",
+            flush=True,
+        )
+        diag_log.emit(
+            "REFLECT_DONE",
+            f"reason={reason} ms={ms} factions={len(latest_st.get('faction_views') or {})} opinion={latest_st.get('player_opinion', '')!r}",
+            event="background_reflection",
+        )
+        return {"ok": True, "ms": ms, "reflection": reflection_out, "state": latest_st}
+    except InterruptedError as ie:
+        diag_log.emit("REFLECT_ABORT", f"reason={reason} msg={ie}", event="background_reflection")
+        return {"ok": False, "skipped": "aborted"}
+    except Exception as e:
+        print(f"[Reflect] Note ({reason}): {e}", flush=True)
+        return {"ok": False, "error": str(e)}
+    finally:
+        if acquired_decide:
+            try:
+                _decide_lock.release()
+            except Exception:
+                pass
+        with _reflection_lock:
+            _reflection_running = False
+            _reflection_abort_ev.clear()
+
+
+def _maybe_trigger_background_reflection(
+    reason: str = "menu",
+    voice: LocalVoice | None = None,
+    force: bool = False,
+    sync_wait: bool = False,
+) -> dict:
+    global _reflection_running
+    cfg = personas.current()
+    if not force:
+        if not cfg.get("enable_background_reflection", True):
+            return {"ok": False, "skipped": "disabled"}
+        if voice is not None and (voice.is_speaking(cooldown_s=0.35) or getattr(voice, "_currently_synthesizing", False)):
+            return {"ok": False, "skipped": "voice_busy"}
+        base_cd = float(cfg.get("reflection_min_cooldown_s", 300) or 300)
+        eff_cd = min(base_cd, 90.0) if _unreflected_quests >= 2 else base_cd
+        now_m = time.monotonic()
+        if _last_reflection_mono > 0.0 and (now_m - _last_reflection_mono) < eff_cd:
+            return {"ok": False, "skipped": "cooldown"}
+        if _unreflected_quests < 1 and _unreflected_turns < 6:
+            return {"ok": False, "skipped": "below_threshold"}
+
+    with _reflection_lock:
+        if _reflection_running:
+            return {"ok": False, "skipped": "already_running"}
+        _reflection_abort_ev.clear()
+        _reflection_running = True
+
+    if sync_wait:
+        return _run_reflection_worker(reason=reason, force=force)
+    threading.Thread(target=_run_reflection_worker, args=(reason, force), daemon=True).start()
+    return {"ok": True, "started": True, "reason": reason}
+
+
+def _handle_menu_marker(menu_data: dict, voice: LocalVoice | None = None) -> None:
+    if not isinstance(menu_data, dict):
+        return
+    m_name = str(menu_data.get("menu") or "").strip()
+    is_open = bool(menu_data.get("opening", False))
+    _menu_state["menu"] = m_name
+    _menu_state["in_menu"] = is_open
+    if is_open:
+        _menu_state["opened_mono"] = time.monotonic()
+    diag_log.emit("0.MENU_STATE", f"menu={m_name!r} opening={is_open}", event="menu_state")
+    if is_open and m_name in (
+        "LoadingMenu",
+        "PipboyMenu",
+        "PauseMenu",
+        "WorkshopMenu",
+        "BarterMenu",
+        "ContainerMenu",
+        "ExamineMenu",
+        "LevelUpMenu",
+    ):
+        _maybe_trigger_background_reflection(reason=m_name, voice=voice, force=False, sync_wait=False)
 
 
 def pick_line_style(state: dict, snapshot: dict | None = None) -> tuple[str, str]:
@@ -805,6 +1022,9 @@ def process_snapshot(
             diag_log.emit("DROP_HB_COOLDOWN", f"elapsed_s={hb_elapsed:.1f} < cooldown_s={cooldown:.1f}", trace=trace)
         return Result(dict(FALLBACK_ACTION), personas.current()["ollama_model"], 0.0)
 
+    if ev not in ("telemetry_sync", "heartbeat"):
+        _abort_background_reflection_if_running(personas.current())
+
     t_lock_req = time.perf_counter()
     with _decide_lock:
         lock_wait_ms = int(round((time.perf_counter() - t_lock_req) * 1000.0))
@@ -1081,6 +1301,9 @@ def process_snapshot(
                     st["journal"] = journal[-10:]
                 save_state(st)
             if say_text:
+                global _unreflected_turns
+                _unreflected_turns += 1
+            if say_text:
                 if hud:
                     hud.show(speaker_name, say_text)
                     if is_chat:
@@ -1119,6 +1342,7 @@ def handle_player_chat(
     player_text = (player_text or "").strip()
     if not player_text:
         return Result(dict(FALLBACK_ACTION), personas.current()["ollama_model"], 0.0)
+    _abort_background_reflection_if_running(personas.current())
     if voice is not None:
         voice._interrupted_until = 0.0
         voice._interrupt_event.clear()
@@ -1195,6 +1419,17 @@ class BridgeHandler(BaseHTTPRequestHandler):
             info = memory.factory_reset_all()
             _factory_reset_live_state(self.hud)
             payload = json.dumps({"ok": True, **info}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
+        if self.path == "/reflect_now":
+            res_ref = _maybe_trigger_background_reflection(reason="manual_studio", voice=self.voice, force=True, sync_wait=True)
+            safe_out = {k: v for k, v in res_ref.items() if k != "state"}
+            payload = json.dumps(safe_out, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(payload)))
@@ -1432,11 +1667,21 @@ def watch_papyrus_log(hud: SubtitleHUD, voice: LocalVoice) -> None:
                     last_sizes[log_path] = f.tell()
                 raw_lines = new_text.splitlines()
                 diag_marker = "[PIPER_DIAG]"
+                menu_marker = "[PIPER_MENU]"
+                qdone_marker = "[PIPER_QUEST_COMPLETED]"
                 for line in raw_lines:
                     if diag_marker in line:
                         d_parsed = _parse_snap_line(line, diag_marker)
                         if d_parsed is not None:
                             diag_log.log_papyrus_diag(d_parsed, fo4_log_ts=_extract_fo4_log_ts(line))
+                    elif qdone_marker in line:
+                        q_parsed = _parse_snap_line(line, qdone_marker)
+                        if q_parsed is not None:
+                            _handle_completed_quest_marker(q_parsed)
+                    elif menu_marker in line:
+                        m_parsed = _parse_snap_line(line, menu_marker)
+                        if m_parsed is not None:
+                            _handle_menu_marker(m_parsed, voice=voice)
                 snap_lines = [line for line in raw_lines if marker in line]
                 if snap_lines:
                     parsed: list[dict] = []
@@ -1588,7 +1833,7 @@ def run_server() -> None:
         )
         while True:
             time.sleep(3600)
-    print(f"[HTTP] Listening on http://{HOST}:{bound_port} (/decide + /chat + /chat_stream + /open_chat + /clear_memory + /factory_reset)", flush=True)
+    print(f"[HTTP] Listening on http://{HOST}:{bound_port} (/decide + /chat + /chat_stream + /open_chat + /reflect_now + /clear_memory + /factory_reset)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

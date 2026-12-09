@@ -1,6 +1,6 @@
-"""Asegura que Fallout4Custom.ini (y los perfiles de Mod Organizer 2) tengan activado el registro Papyrus (bEnableTrace=1),
-eviten que el juego/menú se pause al abrir el Chat HUD con F8 (bAlwaysActive=1, bPauseOnAltTab=0),
-y configuren Fallout4Prefs.ini en modo Ventana sin Bordes (bBorderless=1, bFull Screen=0)."""
+"""Ensures Fallout4Custom.ini (and Mod Organizer 2 profile INIs) has Papyrus logging enabled (bEnableTrace=1),
+prevents game/menu pausing on F8 Chat HUD focus (bAlwaysActive=1, bPauseOnAltTab=0),
+and configures Fallout4Prefs.ini for Borderless Windowed Fullscreen (bBorderless=1, bFull Screen=0)."""
 
 import configparser
 import os
@@ -9,7 +9,7 @@ import re
 
 
 def discover_my_games_roots() -> list[Path]:
-    """Descubre directorios My Games usando el Registro de Windows ('Personal'), Documentos y OneDrive."""
+    """Discovers My Games directories across default, OneDrive, and Windows Registry 'Personal' Documents folders."""
     candidates: list[Path] = []
     try:
         import winreg  # type: ignore
@@ -45,7 +45,7 @@ def discover_my_games_roots() -> list[Path]:
 
 
 def discover_mo2_instance_dirs() -> list[Path]:
-    """Descubre instancias de Mod Organizer 2 (perfiles / overwrite) para Fallout 4."""
+    """Discovers Mod Organizer 2 instance directories (profiles / overwrite) for Fallout 4."""
     dirs: list[Path] = []
     for env_key in ("LOCALAPPDATA", "APPDATA"):
         val = os.environ.get(env_key)
@@ -82,7 +82,7 @@ def discover_mo2_instance_dirs() -> list[Path]:
 
 def _enable_papyrus_in_file(custom_ini: Path) -> None:
     cfg = configparser.ConfigParser(strict=False, interpolation=None)
-    cfg.optionxform = str  # preserva mayúsculas/minúsculas
+    cfg.optionxform = str  # preserve case
 
     if custom_ini.exists():
         try:
@@ -91,7 +91,7 @@ def _enable_papyrus_in_file(custom_ini: Path) -> None:
             try:
                 cfg.read(custom_ini, encoding="latin-1")
             except Exception as e:
-                print(f"[INI] Nota: No se pudo analizar {custom_ini} ({e}); omitiendo actualización INI.", flush=True)
+                print(f"[INI] Note: Could not parse {custom_ini} ({e}); skipping INI update.", flush=True)
                 return
 
     if "General" not in cfg:
@@ -133,17 +133,17 @@ def _enable_papyrus_in_file(custom_ini: Path) -> None:
             with custom_ini.open("w", encoding="utf-8") as f:
                 cfg.write(f, space_around_delimiters=False)
             print(
-                f"[INI] Activado soporte Papyrus, bAlwaysActive=1 y bPauseOnAltTab=0 (sin pausa al usar F8) en {custom_ini}",
+                f"[INI] Enabled Papyrus logging, bAlwaysActive=1 & bPauseOnAltTab=0 (no menu pause on F8 Chat HUD) in {custom_ini}",
                 flush=True,
             )
         except OSError as e:
             print(
-                f"[INI] Nota: {custom_ini} es de solo lectura o está bloqueado ({e}); continuando con la configuración actual.",
+                f"[INI] Note: {custom_ini} is Read-Only or locked ({e}); continuing with existing INI settings.",
                 flush=True,
             )
     else:
         print(
-            f"[INI] Soporte Papyrus, bAlwaysActive=1 y bPauseOnAltTab=0 ya estaban activos en {custom_ini}",
+            f"[INI] Papyrus logging, bAlwaysActive=1 & bPauseOnAltTab=0 already active in {custom_ini}",
             flush=True,
         )
 
@@ -172,17 +172,17 @@ def _ensure_borderless_in_prefs(prefs_ini: Path) -> None:
                 pass
             prefs_ini.write_text(new_raw, encoding=enc)
             print(
-                f"[INI] Activado modo Pantalla Completa sin Bordes (bBorderless=1, bFull Screen=0) en {prefs_ini} para el HUD integrado en el juego.",
+                f"[INI] Enabled Borderless Fullscreen (bBorderless=1, bFull Screen=0) in {prefs_ini} for Seamless In-Game HUD Overlay.",
                 flush=True,
             )
         except OSError as e:
             print(
-                f"[INI] Nota: {prefs_ini} es de solo lectura ({e}); continuando con los ajustes de pantalla actuales.",
+                f"[INI] Note: {prefs_ini} is Read-Only ({e}); continuing with existing display settings.",
                 flush=True,
             )
     else:
         print(
-            f"[INI] Modo Pantalla Completa sin Bordes ya activo en {prefs_ini} (HUD integrado en pantalla listo).",
+            f"[INI] Borderless Fullscreen already active in {prefs_ini} (In-Game HUD Overlay ready).",
             flush=True,
         )
 
@@ -204,7 +204,7 @@ def ensure_papyrus_trace() -> None:
                 if game_folder == "Fallout4":
                     _ensure_borderless_in_prefs(ini_dir / "Fallout4Prefs.ini")
 
-    # También configura automáticamente los perfiles de Mod Organizer 2 si existen
+    # Also auto-configure Mod Organizer 2 profile-specific INIs if present
     for inst_dir in discover_mo2_instance_dirs():
         prof_root = inst_dir / "profiles"
         if prof_root.is_dir():
@@ -218,7 +218,7 @@ def ensure_papyrus_trace() -> None:
                         _ensure_borderless_in_prefs(prof_dir / "Fallout4Prefs.ini")
 
     if not found_any:
-        print("[INI] No se encontró todavía My Games/Fallout4 ni perfiles de Mod Organizer 2.", flush=True)
+        print("[INI] Could not find My Games/Fallout4 or Mod Organizer 2 profile folders yet.", flush=True)
 
 
 if __name__ == "__main__":

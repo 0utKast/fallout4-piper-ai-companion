@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import tkinter as tk
+import urllib.request
 from pathlib import Path
 from tkinter import messagebox
 
@@ -1024,6 +1026,216 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         command=lambda: custom_prompt_txt.delete("1.0", "end"),
     ).pack(side="right")
 
+    # =========================================================================
+    # TAB 4: PERSISTENT MEMORY & VIEWS (QUEST OUTCOMES + EVOLVED OPINIONS)
+    # =========================================================================
+    memory_outer = tk.Frame(body, bg="#0D1911", highlightbackground="#1B3B26", highlightthickness=1)
+    memory_canvas = tk.Canvas(memory_outer, bg="#0D1911", highlightthickness=0)
+    memory_scroll = tk.Scrollbar(memory_outer, orient="vertical", command=memory_canvas.yview)
+    memory_inner = tk.Frame(memory_canvas, bg="#0D1911", padx=14, pady=10)
+    memory_inner.bind("<Configure>", lambda _e: memory_canvas.configure(scrollregion=memory_canvas.bbox("all")))
+    memory_win_id = memory_canvas.create_window((0, 0), window=memory_inner, anchor="nw")
+    memory_canvas.bind("<Configure>", lambda e: memory_canvas.itemconfigure(memory_win_id, width=e.width))
+    memory_canvas.configure(yscrollcommand=memory_scroll.set)
+    memory_scroll.pack(side="right", fill="y")
+    memory_canvas.pack(side="left", fill="both", expand=True)
+
+    tk.Label(
+        memory_inner,
+        text="PIPER'S PERSISTENT QUEST MEMORY, FORMED OPINIONS & WORLDVIEWS",
+        font=("Consolas", 11, "bold"),
+        fg="#26FF7E",
+        bg="#0D1911",
+    ).pack(anchor="w")
+    mem_meta_var = tk.StringVar(value="Reflections run quietly during Fallout 4 menus/loading screens. You can inspect or edit anytime.")
+    tk.Label(
+        memory_inner,
+        textvariable=mem_meta_var,
+        font=("Consolas", 9),
+        fg="#A5D6A7",
+        bg="#0D1911",
+    ).pack(anchor="w", pady=(2, 8))
+
+    mem_btn_row = tk.Frame(memory_inner, bg="#0D1911")
+    mem_btn_row.pack(fill="x", pady=(0, 8))
+
+    tk.Label(memory_inner, text="Formed Opinion of Player:", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
+    mem_player_op_txt = tk.Text(memory_inner, height=3, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
+    mem_player_op_txt.pack(fill="x", pady=(2, 8))
+
+    tk.Label(memory_inner, text="Commonwealth World Outlook:", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
+    mem_world_txt = tk.Text(memory_inner, height=2, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
+    mem_world_txt.pack(fill="x", pady=(2, 8))
+
+    tk.Label(memory_inner, text="Faction Views (one per line as 'Faction Name: Piper's view'):", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
+    mem_factions_txt = tk.Text(memory_inner, height=5, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
+    mem_factions_txt.pack(fill="x", pady=(2, 8))
+
+    tk.Label(memory_inner, text="Reporter's Field Notes / Episodic Journal (one entry per line):", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
+    mem_journal_txt = tk.Text(memory_inner, height=6, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
+    mem_journal_txt.pack(fill="x", pady=(2, 8))
+
+    tk.Label(memory_inner, text="Recorded Completed Quests & Outcomes (Read-Only Log):", font=("Consolas", 9, "bold"), fg="#81C784", bg="#0D1911").pack(anchor="w")
+    mem_quests_txt = tk.Text(memory_inner, height=7, font=("Consolas", 9), fg="#C8E6C9", bg="#070E0A", relief="flat", wrap="word", padx=8, pady=6, state="disabled")
+    mem_quests_txt.pack(fill="both", expand=True, pady=(2, 6))
+
+    _MEM_STATE_PATHS = (
+        HERE / "state" / "piper.json",
+        memory.GLOBAL_DIR / "state" / "piper_en.json",
+        memory.GLOBAL_DIR / "state" / "piper.json",
+    )
+
+    def _read_dossier_state() -> dict:
+        for sp in _MEM_STATE_PATHS:
+            if sp.is_file():
+                try:
+                    raw = json.loads(sp.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        return memory.ensure_memory_schema(raw)
+                except Exception:
+                    continue
+        return memory.ensure_memory_schema({})
+
+    def _refresh_memory_tab() -> None:
+        st = _read_dossier_state()
+        ref_cnt = int(st.get("reflection_count") or 0)
+        last_ref = str(st.get("last_reflection_at") or "Never")[:19].replace("T", " ")
+        c_quests = st.get("completed_quests") or []
+        mem_meta_var.set(
+            f"Reflections: {ref_cnt} | Last Review: {last_ref} | Recorded Quests: {len(c_quests)} | Trust: {st.get('trust', 60)} | Respect: {st.get('respect', 55)}"
+        )
+        mem_player_op_txt.delete("1.0", "end")
+        mem_player_op_txt.insert("1.0", st.get("player_opinion") or "")
+        mem_world_txt.delete("1.0", "end")
+        mem_world_txt.insert("1.0", st.get("world_outlook") or "")
+        f_lines = [f"{fk}: {fv}" for fk, fv in (st.get("faction_views") or {}).items()]
+        mem_factions_txt.delete("1.0", "end")
+        mem_factions_txt.insert("1.0", "\n".join(f_lines))
+        mem_journal_txt.delete("1.0", "end")
+        mem_journal_txt.insert("1.0", "\n".join(st.get("journal") or []))
+        q_lines = []
+        for q in reversed(c_quests):
+            if not isinstance(q, dict):
+                continue
+            tag = "[Saved Prior]" if q.get("baseline") else "[Live]"
+            loc_s = f" @ {q['location']}" if q.get("location") else ""
+            q_lines.append(f"• {tag} {q.get('title', 'Quest')} (Stage {q.get('stage', 0)}{loc_s}): {q.get('outcome', '')}")
+        mem_quests_txt.config(state="normal")
+        mem_quests_txt.delete("1.0", "end")
+        mem_quests_txt.insert("1.0", "\n".join(q_lines) if q_lines else "(No completed quests recorded yet—play Fallout 4 to populate automatically.)")
+        mem_quests_txt.config(state="disabled")
+
+    def _save_memory_tab_to_disk() -> None:
+        with memory._lock:
+            st = _read_dossier_state()
+            st["player_opinion"] = mem_player_op_txt.get("1.0", "end").strip()[:240]
+            st["world_outlook"] = mem_world_txt.get("1.0", "end").strip()[:180]
+            new_factions: dict[str, str] = {}
+            for line in mem_factions_txt.get("1.0", "end").splitlines():
+                if ":" in line:
+                    fk, fv = line.split(":", 1)
+                    fk_s = fk.strip()[:48]
+                    fv_s = fv.strip()[:160]
+                    if fk_s and fv_s:
+                        new_factions[fk_s] = fv_s
+                if len(new_factions) >= memory.FACTION_VIEWS_MAX:
+                    break
+            st["faction_views"] = new_factions
+            j_lines = [ln.strip()[:160] for ln in mem_journal_txt.get("1.0", "end").splitlines() if ln.strip()]
+            st["journal"] = j_lines[-memory.JOURNAL_PROMPT_MAX:] if j_lines else list(memory.DEFAULT_FRESH_JOURNAL_EN)
+            payload = json.dumps(st, indent=2, ensure_ascii=False)
+            for sp in _MEM_STATE_PATHS[:2]:
+                try:
+                    sp.parent.mkdir(parents=True, exist_ok=True)
+                    sp.write_text(payload, encoding="utf-8")
+                except OSError:
+                    pass
+
+    def _run_reflection_now_ui() -> None:
+        _save_memory_tab_to_disk()
+        status_var.set("🧠 Running silent reflection pass...")
+
+        def _worker() -> None:
+            ok_msg = ""
+            err_msg = ""
+            try:
+                req = urllib.request.Request(
+                    "http://127.0.0.1:7777/reflect_now",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=28.0) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                if res.get("ok"):
+                    ok_msg = f"🧠 Reflection updated ({res.get('ms', 0)} ms)!"
+                else:
+                    err_msg = str(res.get("error") or res.get("skipped") or "Skipped")
+            except Exception:
+                try:
+                    st_cur = _read_dossier_state()
+                    turns_cur = memory.turns_after(str(st_cur.get("reflected_through") or ""))[-40:]
+                    new_st, _ = memory.reflect_background(st_cur, turns=turns_cur)
+                    payload = json.dumps(new_st, indent=2, ensure_ascii=False)
+                    for sp in _MEM_STATE_PATHS[:2]:
+                        try:
+                            sp.parent.mkdir(parents=True, exist_ok=True)
+                            sp.write_text(payload, encoding="utf-8")
+                        except OSError:
+                            pass
+                    ok_msg = "🧠 Reflection updated via local LLM!"
+                except Exception as exc:
+                    err_msg = str(exc)
+
+            def _done_ui() -> None:
+                _refresh_memory_tab()
+                if ok_msg:
+                    status_var.set(ok_msg)
+                else:
+                    status_var.set(f"⚠️ Reflection note: {err_msg[:90]}")
+
+            win.after(0, _done_ui)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    tk.Button(
+        mem_btn_row,
+        text=" 🧠 Run Reflection Now (Update Views) ",
+        font=("Consolas", 9, "bold"),
+        fg="#08110B",
+        bg="#26FF7E",
+        relief="flat",
+        padx=10,
+        pady=4,
+        command=_run_reflection_now_ui,
+    ).pack(side="left", padx=(0, 8))
+
+    tk.Button(
+        mem_btn_row,
+        text=" 🔄 Reload Dossier ",
+        font=("Consolas", 9, "bold"),
+        fg="#FFD54F",
+        bg="#13261A",
+        relief="flat",
+        padx=10,
+        pady=4,
+        command=lambda: (_refresh_memory_tab(), status_var.set("🔄 Reloaded Piper's persistent memory dossier.")),
+    ).pack(side="left", padx=(0, 8))
+
+    tk.Button(
+        mem_btn_row,
+        text=" 💾 Save Memory & Views ",
+        font=("Consolas", 9, "bold"),
+        fg="#E8F5E9",
+        bg="#1B3B26",
+        relief="flat",
+        padx=10,
+        pady=4,
+        command=lambda: (_save_memory_tab_to_disk(), _refresh_memory_tab(), status_var.set("💾 Saved Piper's edited opinions & journal!")),
+    ).pack(side="left")
+
+    _refresh_memory_tab()
+
     # Mousewheel routing depending on active tab
     def _on_studio_wheel(event) -> None:
         if not getattr(event, "delta", 0):
@@ -1038,6 +1250,8 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
             persona_canvas.yview_scroll(units, "units")
         elif m == "prompt" and prompt_canvas.winfo_exists():
             prompt_canvas.yview_scroll(units, "units")
+        elif m == "memory" and memory_canvas.winfo_exists():
+            memory_canvas.yview_scroll(units, "units")
         elif m == "cards" and right_canvas.winfo_exists():
             right_canvas.yview_scroll(units, "units")
 
@@ -1308,11 +1522,13 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         cards_frame.pack_forget()
         persona_outer.pack_forget()
         prompt_outer.pack_forget()
+        memory_outer.pack_forget()
 
         for btn, m_key in (
             (btn_tab_cards, "cards"),
             (btn_tab_persona, "persona"),
             (btn_tab_prompt, "prompt"),
+            (btn_tab_memory, "memory"),
         ):
             if m_key == new_mode:
                 btn.config(bg="#26FF7E", fg="#08110B")
@@ -1323,6 +1539,9 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
             cards_frame.pack(side="top", fill="both", expand=True)
         elif new_mode == "persona":
             persona_outer.pack(side="top", fill="both", expand=True)
+        elif new_mode == "memory":
+            _refresh_memory_tab()
+            memory_outer.pack(side="top", fill="both", expand=True)
         else:
             prompt_outer.pack(side="top", fill="both", expand=True)
 
@@ -1363,7 +1582,20 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         pady=4,
         command=lambda: _switch_mode("prompt"),
     )
-    btn_tab_prompt.pack(side="left")
+    btn_tab_prompt.pack(side="left", padx=(0, 6))
+
+    btn_tab_memory = tk.Button(
+        toolbar,
+        text=" 📜 4. Memory & Views ",
+        font=("Consolas", 10, "bold"),
+        bg="#13261A",
+        fg="#26FF7E",
+        relief="flat",
+        padx=12,
+        pady=4,
+        command=lambda: _switch_mode("memory"),
+    )
+    btn_tab_memory.pack(side="left")
 
     # =========================================================================
     # SAVE ALL, CLEAR MEMORY & FACTORY RESET ACTIONS
@@ -1442,6 +1674,7 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
             loaded_persona_sig[0] = lore_rag.get_persona_disk_signature()
 
             save_res = lore_rag.save_cards_from_studio(cards)
+            _save_memory_tab_to_disk()
 
             content_lbl.config(
                 text=f"First-Person Lore & Backstory Content (Write in Piper's voice: 'I', 'my', addressing player as '{new_p_name}'):"
@@ -1475,6 +1708,7 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         ):
             return
         memory.trigger_clear_memory(preserve_progression=True)
+        _refresh_memory_tab()
         status_var.set("🧹 Cleared Piper's episodic & chat memories (Lore, Persona & Prompt preserved)!")
         messagebox.showinfo(
             "Memory Cleared!",
@@ -1494,6 +1728,7 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         ):
             return
         memory.trigger_factory_reset()
+        _refresh_memory_tab()
         current_idx[0] = -1
         search_var.set("")
         _load_cards()

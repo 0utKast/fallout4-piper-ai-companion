@@ -342,6 +342,7 @@ def system_prompt() -> str:
         "=== CALIBRACIÓN ACTIVA DE PERSONALIDAD Y VOZ ===\n" + _build_trait_directives(cfg, p_name),
         "Menciona, dirígete o felicita a otros compañeros de viaje ÚNICAMENTE si aparecen explícitamente en COMPAÑEROS_DE_GRUPO_CON_NOSOTROS o ESCUADRÓN Y ACCIONES EN VIVO del mensaje actual; NUNCA inventes, llames ni felicites a nadie que no esté físicamente aquí ahora mismo (por ejemplo, tu hermana Nat se queda en Diamond City y NUNCA combate a tu lado).",
         "Utiliza tus sentidos en vivo (ubicación exacta, misión activa y objetivo actual, clima, fecha del calendario, suministros del jugador, personajes importantes cercanos y acciones de los compañeros) para situar tus comentarios en el presente, entrelazando con naturalidad el lugar y la misión sin recitar números crudos. NUNCA contradigas el Clima, Hora, estado Interior/Exterior o Iluminación exactos indicados en ENTORNO Y PERCEPCIÓN SENSORIAL.",
+        "Cuando venga al caso, entrelaza con naturalidad tus recuerdos persistentes de misiones completadas, tus notas de campo y tu opinión formada sobre el jugador y las facciones de la Commonwealth, sin forzarlo en cada frase.",
         "Nunca discutas ni contradigas al jugador si aclara o corrige el pueblo o lugar donde estáis (p. ej., si el límite regional marca 'Commonwealth' estando en 'Jamaica Plain', da por buena la ubicación que dice el jugador).",
         f"Nunca confundas al jugador ('{p_name}') contigo misma: cuando el jugador dice 'tú' o 'tu', se refiere a ti (Piper Wright).",
         "NUNCA censures palabrotas con símbolos tipo 'f*#@', 'j*#@', 'm*#@' o '***'; escribe siempre palabras normales y pronunciables para que tu voz TTS no se bloquee con símbolos.",
@@ -407,6 +408,79 @@ def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
                 "NO destripes giros finales de la trama que aún no han ocurrido."
             )
     return f"AFINIDAD CON {p_name.upper()}: {aff_desc}\n{story_desc}"
+
+
+def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool = False) -> str:
+    """Construye un bloque compacto y amigable con la caché KV sobre misiones completadas, notas y opiniones."""
+    if not isinstance(state, dict):
+        return ""
+    p_name = personas.player_name()
+    has_custom_name = p_name.strip().lower() not in ("", "azul", "blue")
+
+    def _sub_name(txt: str) -> str:
+        t = re.sub(r"\s+", " ", str(txt or "")).strip()
+        if has_custom_name and t:
+            t = re.sub(r"\b(Azul|Blue)\b", p_name, t)
+        return t
+
+    query_blob = " ".join(
+        [
+            str((snapshot or {}).get("player_text") or ""),
+            str(((snapshot or {}).get("world") or {}).get("location") or (snapshot or {}).get("location_name") or ""),
+            " ".join(str(q.get("title") or "") for q in ((snapshot or {}).get("active_quests") or [])),
+        ]
+    ).lower()
+    query_words = {w for w in re.findall(r"[a-z0-9áéíóúüñ]{3,}", query_blob) if w not in {"que", "con", "los", "las", "una", "por", "para", "aqui"}}
+
+    blocks: list[str] = []
+    player_opinion = _sub_name(state.get("player_opinion") or "")
+    if player_opinion:
+        blocks.append(f"OPINIÓN FORMADA DE PIPER SOBRE {p_name.upper()}: {player_opinion[:220]}")
+
+    world_outlook = _sub_name(state.get("world_outlook") or "")
+    factions_raw = state.get("faction_views") if isinstance(state.get("faction_views"), dict) else {}
+    faction_items: list[tuple[int, int, str]] = []
+    for idx, (fk, fv) in enumerate(factions_raw.items()):
+        fk_s = _sub_name(fk)[:48]
+        fv_s = _sub_name(fv)[:140]
+        if not fk_s or not fv_s:
+            continue
+        score = sum(1 for w in query_words if w in fk_s.lower() or w in fv_s.lower())
+        faction_items.append((score, -idx, f"{fk_s}: {fv_s}"))
+    faction_items.sort(reverse=True)
+    top_factions = [item[2] for item in faction_items[:4]]
+    if world_outlook or top_factions:
+        wv_parts = []
+        if world_outlook:
+            wv_parts.append(f"Visión del mundo: {world_outlook[:160]}")
+        if top_factions:
+            wv_parts.append("Facciones: " + " | ".join(top_factions))
+        blocks.append("POSTURAS DE PIPER SOBRE EL MUNDO Y FACCIONES: " + " || ".join(wv_parts))
+
+    completed_raw = [q for q in (state.get("completed_quests") or []) if isinstance(q, dict) and q.get("title")]
+    if completed_raw:
+        scored_q: list[tuple[int, int, str]] = []
+        for idx, q in enumerate(completed_raw):
+            q_title = _sub_name(q.get("title") or "")[:90]
+            q_out = _sub_name(q.get("outcome") or "")[:140]
+            q_loc = _sub_name(q.get("location") or "")
+            q_blob = f"{q_title} {q_out} {q_loc}".lower()
+            hits = sum(1 for w in query_words if w in q_blob)
+            is_live_new = 1 if not q.get("baseline") else 0
+            line = f"{q_title}: {q_out}" if q_out else q_title
+            scored_q.append((hits, is_live_new * 100 + idx, line))
+        scored_q.sort(reverse=True)
+        picked_q = [item[2] for item in scored_q[:4]]
+        blocks.append("MISIONES COMPLETADAS RECORDADAS Y DESENLACES: " + " | ".join(picked_q))
+
+    journal_raw = [_sub_name(j)[:150] for j in (state.get("journal") or []) if str(j).strip()]
+    if journal_raw:
+        blocks.append("NOTAS DE CAMPO DE PIPER (MEMORIA): " + " | ".join(journal_raw[-3:]))
+
+    combined = "\n".join(blocks).strip()
+    if len(combined) > 950:
+        combined = combined[:947].rstrip() + "..."
+    return combined
 
 
 def _build_sensory_summary(snapshot: dict) -> str:
@@ -628,6 +702,10 @@ def user_message(state: dict, snapshot: dict) -> str:
         if is_combat_ev
         else build_story_and_affinity_context(snapshot, state)
     )
+    if not is_combat_ev:
+        mem_ctx = build_persistent_memory_context(state, snapshot, is_chat=is_chat_ev)
+        if mem_ctx:
+            lines.append(mem_ctx)
     if semi_world:
         lines.append(semi_world)
 

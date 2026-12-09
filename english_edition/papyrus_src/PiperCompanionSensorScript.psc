@@ -320,6 +320,15 @@ int[] CachedActiveObjSigs
 bool[] CachedActiveFlags
 string[] CachedActiveJson
 float[] CachedActiveBuiltRT
+Quest[] ObservedRunningQuests
+int[] ObservedRunningPCodes
+int[] ObservedRunningEmitFIDs
+int[] ReportedCompletedFidsA
+int[] ReportedCompletedFidsB
+int iReportedCompletedCountA = 0
+int iReportedCompletedCountB = 0
+bool bCompletedBaselineReady = false
+int iLastQuestsCompletedStat = -1
 
 Function EmitDiag(string asEv, string asSrc, string asAction, string asReason, float afSinceLast, bool abPiperTalking, bool abInCombat)
     float fNowD = Utility.GetCurrentRealTime()
@@ -1449,10 +1458,274 @@ string Function BuildQuestEntryJson(Quest akQ, int aiPluginCode, int aiEmitFID, 
     return "{\"p\":" + aiPluginCode + ",\"fid\":" + aiEmitFID + ",\"act\":" + BoolToJson(abActive) + ",\"st\":" + iStage + ",\"objs\":[" + sObjs + "],\"alocs\":{" + sAlocs + "}}"
 EndFunction
 
+Function EnsureCompletedQuestArrays()
+    if ObservedRunningQuests == None || ObservedRunningQuests.Length == 0 || ObservedRunningPCodes == None || ObservedRunningEmitFIDs == None
+        ObservedRunningQuests = new Quest[24]
+        ObservedRunningPCodes = new int[24]
+        ObservedRunningEmitFIDs = new int[24]
+    endif
+    if ReportedCompletedFidsA == None || ReportedCompletedFidsA.Length == 0 || ReportedCompletedFidsB == None || ReportedCompletedFidsB.Length == 0
+        ReportedCompletedFidsA = new int[128]
+        ReportedCompletedFidsB = new int[128]
+        iReportedCompletedCountA = 0
+        iReportedCompletedCountB = 0
+    endif
+EndFunction
+
+bool Function IsCompletedQuestReported(int aiFullFID)
+    if aiFullFID == 0
+        return true
+    endif
+    EnsureCompletedQuestArrays()
+    if ReportedCompletedFidsA.Find(aiFullFID) >= 0
+        return true
+    endif
+    if ReportedCompletedFidsB.Find(aiFullFID) >= 0
+        return true
+    endif
+    return false
+EndFunction
+
+Function MarkCompletedQuestReported(int aiFullFID)
+    if aiFullFID == 0
+        return
+    endif
+    EnsureCompletedQuestArrays()
+    if ReportedCompletedFidsA.Find(aiFullFID) >= 0 || ReportedCompletedFidsB.Find(aiFullFID) >= 0
+        return
+    endif
+    if iReportedCompletedCountA < 128
+        ReportedCompletedFidsA[iReportedCompletedCountA] = aiFullFID
+        iReportedCompletedCountA += 1
+    elseif iReportedCompletedCountB < 128
+        ReportedCompletedFidsB[iReportedCompletedCountB] = aiFullFID
+        iReportedCompletedCountB += 1
+    endif
+EndFunction
+
+Function RememberObservedRunningQuest(Quest akQ, int aiPluginCode, int aiEmitFID)
+    if akQ == None || akQ.IsCompleted()
+        return
+    endif
+    EnsureCompletedQuestArrays()
+    int iFree = -1
+    int iIdx = 0
+    while iIdx < ObservedRunningQuests.Length
+        Quest kSlot = ObservedRunningQuests[iIdx]
+        if kSlot == akQ
+            ObservedRunningPCodes[iIdx] = aiPluginCode
+            ObservedRunningEmitFIDs[iIdx] = aiEmitFID
+            return
+        elseif (kSlot == None || kSlot.IsCompleted()) && iFree < 0
+            iFree = iIdx
+        endif
+        iIdx += 1
+    endWhile
+    if iFree >= 0
+        ObservedRunningQuests[iFree] = akQ
+        ObservedRunningPCodes[iFree] = aiPluginCode
+        ObservedRunningEmitFIDs[iFree] = aiEmitFID
+    endif
+EndFunction
+
+Function EmitCompletedQuestEvent(Quest akQ, int aiPluginCode, int aiEmitFID, bool abBaseline, Actor akPlayer)
+    if akQ == None
+        return
+    endif
+    int iStage = akQ.GetCurrentStageID()
+    int iLocF = 0
+    if akPlayer != None
+        Location kCL = akPlayer.GetCurrentLocation()
+        if kCL != None
+            iLocF = kCL.GetFormID()
+        endif
+    endif
+    int iDayNow = Utility.GetCurrentGameTime() as int
+    string sPayload = "{\"p\":" + aiPluginCode + ",\"fid\":" + aiEmitFID + ",\"st\":" + iStage + ",\"loc_fid\":" + iLocF + ",\"day\":" + iDayNow + ",\"baseline\":" + BoolToJson(abBaseline) + "}"
+    Debug.OpenUserLog("PiperCompanionBridge")
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_QUEST_COMPLETED] " + sPayload)
+EndFunction
+
+Function SeedCompletedQuestsBaseline(Actor akPlayer)
+    EnsureQuestArrays()
+    EnsureCompletedQuestArrays()
+    Actor kPSeed = akPlayer
+    Actor kPiperSeed = GetPiperActor()
+    int iEmitted = 0
+
+    int iM = 0
+    while iM < DynamicModQuests.Length
+        Quest kQM = DynamicModQuests[iM]
+        if kQM != None && kQM.IsCompleted()
+            int iFullM = kQM.GetFormID()
+            if !IsCompletedQuestReported(iFullM)
+                MarkCompletedQuestReported(iFullM)
+                if iEmitted < 20
+                    EmitCompletedQuestEvent(kQM, 99, iFullM, true, kPSeed)
+                    iEmitted += 1
+                endif
+            endif
+        endif
+        iM += 1
+    endWhile
+
+    int iA = 0
+    while iA < BaseQuestsA.Length
+        if iA > 0 && (iA % 25) == 0
+            CooperativeLipPoll(kPSeed, kPiperSeed)
+        endif
+        Quest kQA = BaseQuestsA[iA]
+        if kQA != None && kQA.IsCompleted()
+            int iFullA = kQA.GetFormID()
+            if !IsCompletedQuestReported(iFullA)
+                MarkCompletedQuestReported(iFullA)
+                if iEmitted < 20
+                    EmitCompletedQuestEvent(kQA, 0, iFullA, true, kPSeed)
+                    iEmitted += 1
+                endif
+            endif
+        endif
+        iA += 1
+    endWhile
+
+    int iB = 0
+    while iB < BaseQuestsB.Length
+        if iB > 0 && (iB % 25) == 0
+            CooperativeLipPoll(kPSeed, kPiperSeed)
+        endif
+        Quest kQB = BaseQuestsB[iB]
+        if kQB != None && kQB.IsCompleted()
+            int iFullB = kQB.GetFormID()
+            if !IsCompletedQuestReported(iFullB)
+                MarkCompletedQuestReported(iFullB)
+                if iEmitted < 20
+                    EmitCompletedQuestEvent(kQB, 0, iFullB, true, kPSeed)
+                    iEmitted += 1
+                endif
+            endif
+        endif
+        iB += 1
+    endWhile
+
+    int iD = 0
+    while iD < DLCQuests.Length
+        if iD > 0 && (iD % 25) == 0
+            CooperativeLipPoll(kPSeed, kPiperSeed)
+        endif
+        Quest kQD = DLCQuests[iD]
+        if kQD != None && kQD.IsCompleted()
+            int iFullD = kQD.GetFormID()
+            if !IsCompletedQuestReported(iFullD)
+                MarkCompletedQuestReported(iFullD)
+                if iEmitted < 20
+                    EmitCompletedQuestEvent(kQD, DLCQuestPluginCode[iD], DLCQuestLocalFID[iD], true, kPSeed)
+                    iEmitted += 1
+                endif
+            endif
+        endif
+        iD += 1
+    endWhile
+
+    iLastQuestsCompletedStat = Game.QueryStat("Quests Completed")
+    bCompletedBaselineReady = true
+EndFunction
+
+Function CheckNewlyCompletedQuests(Actor akPlayer)
+    EnsureCompletedQuestArrays()
+    int iNewEmitted = 0
+    int iObs = 0
+    while iObs < ObservedRunningQuests.Length
+        Quest kOQ = ObservedRunningQuests[iObs]
+        if kOQ != None && kOQ.IsCompleted()
+            int iFullO = kOQ.GetFormID()
+            if !IsCompletedQuestReported(iFullO)
+                MarkCompletedQuestReported(iFullO)
+                EmitCompletedQuestEvent(kOQ, ObservedRunningPCodes[iObs], ObservedRunningEmitFIDs[iObs], false, akPlayer)
+                iNewEmitted += 1
+            endif
+            ObservedRunningQuests[iObs] = None
+        endif
+        iObs += 1
+    endWhile
+
+    int iQCNow = Game.QueryStat("Quests Completed")
+    if iLastQuestsCompletedStat >= 0 && iQCNow > iLastQuestsCompletedStat
+        iLastQuestsCompletedStat = iQCNow
+        Actor kPiperQC = GetPiperActor()
+        int iM2 = 0
+        while iM2 < DynamicModQuests.Length && iNewEmitted < 5
+            Quest kQM2 = DynamicModQuests[iM2]
+            if kQM2 != None && kQM2.IsCompleted()
+                int iFullM2 = kQM2.GetFormID()
+                if !IsCompletedQuestReported(iFullM2)
+                    MarkCompletedQuestReported(iFullM2)
+                    EmitCompletedQuestEvent(kQM2, 99, iFullM2, false, akPlayer)
+                    iNewEmitted += 1
+                endif
+            endif
+            iM2 += 1
+        endWhile
+
+        int iA2 = 0
+        while iA2 < BaseQuestsA.Length && iNewEmitted < 5
+            if iA2 > 0 && (iA2 % 25) == 0
+                CooperativeLipPoll(akPlayer, kPiperQC)
+            endif
+            Quest kQA2 = BaseQuestsA[iA2]
+            if kQA2 != None && kQA2.IsCompleted()
+                int iFullA2 = kQA2.GetFormID()
+                if !IsCompletedQuestReported(iFullA2)
+                    MarkCompletedQuestReported(iFullA2)
+                    EmitCompletedQuestEvent(kQA2, 0, iFullA2, false, akPlayer)
+                    iNewEmitted += 1
+                endif
+            endif
+            iA2 += 1
+        endWhile
+
+        int iB2 = 0
+        while iB2 < BaseQuestsB.Length && iNewEmitted < 5
+            if iB2 > 0 && (iB2 % 25) == 0
+                CooperativeLipPoll(akPlayer, kPiperQC)
+            endif
+            Quest kQB2 = BaseQuestsB[iB2]
+            if kQB2 != None && kQB2.IsCompleted()
+                int iFullB2 = kQB2.GetFormID()
+                if !IsCompletedQuestReported(iFullB2)
+                    MarkCompletedQuestReported(iFullB2)
+                    EmitCompletedQuestEvent(kQB2, 0, iFullB2, false, akPlayer)
+                    iNewEmitted += 1
+                endif
+            endif
+            iB2 += 1
+        endWhile
+
+        int iD2 = 0
+        while iD2 < DLCQuests.Length && iNewEmitted < 5
+            if iD2 > 0 && (iD2 % 25) == 0
+                CooperativeLipPoll(akPlayer, kPiperQC)
+            endif
+            Quest kQD2 = DLCQuests[iD2]
+            if kQD2 != None && kQD2.IsCompleted()
+                int iFullD2 = kQD2.GetFormID()
+                if !IsCompletedQuestReported(iFullD2)
+                    MarkCompletedQuestReported(iFullD2)
+                    EmitCompletedQuestEvent(kQD2, DLCQuestPluginCode[iD2], DLCQuestLocalFID[iD2], false, akPlayer)
+                    iNewEmitted += 1
+                endif
+            endif
+            iD2 += 1
+        endWhile
+    elseif iLastQuestsCompletedStat < 0
+        iLastQuestsCompletedStat = iQCNow
+    endif
+EndFunction
+
 string Function GetCachedOrBuildQuestJson(Quest akQ, int aiPluginCode, int aiEmitFID, bool abActive, float afNow)
     if akQ == None
         return ""
     endif
+    RememberObservedRunningQuest(akQ, aiPluginCode, aiEmitFID)
     int iStageNow = akQ.GetCurrentStageID()
     int iMatch = -1
     int iFree = -1
@@ -1651,12 +1924,16 @@ Function RefreshActiveQuestsCache()
 EndFunction
 
 Function PollQuestProgression(Actor akPlayer, Actor akPiper, bool abVanillaBusy)
+    if !bCompletedBaselineReady
+        SeedCompletedQuestsBaseline(akPlayer)
+    endif
     RefreshActiveQuestsCache()
     if iLastActiveQuestCount < 0
         iLastPrimaryQuestFID = iCurTopQuestFID
         iLastPrimaryQuestStage = iCurTopQuestStage
         iLastPrimaryObjSig = iCurTopObjSig
         iLastActiveQuestCount = iCurFoundActiveCount
+        CheckNewlyCompletedQuests(akPlayer)
         return
     endif
 
@@ -1683,6 +1960,7 @@ Function PollQuestProgression(Actor akPlayer, Actor akPiper, bool abVanillaBusy)
             StartTimer(1.6, iTimerQuestProg)
         endif
     endif
+    CheckNewlyCompletedQuests(akPlayer)
 EndFunction
 
 bool Function IsPartyCompanionActor(Actor akActor)
@@ -2319,10 +2597,18 @@ Function RegisterAllGameplayEvents(Actor akPlayer, Actor akPiper)
         return
     endif
     EnsureQuestArrays()
-    if iSensorEventsVersion >= 212
+    if iSensorEventsVersion >= 213
         return
     endif
     AddInventoryEventFilter(None)
+    RegisterForMenuOpenCloseEvent("LoadingMenu")
+    RegisterForMenuOpenCloseEvent("PipboyMenu")
+    RegisterForMenuOpenCloseEvent("PauseMenu")
+    RegisterForMenuOpenCloseEvent("WorkshopMenu")
+    RegisterForMenuOpenCloseEvent("BarterMenu")
+    RegisterForMenuOpenCloseEvent("ContainerMenu")
+    RegisterForMenuOpenCloseEvent("ExamineMenu")
+    RegisterForMenuOpenCloseEvent("LevelUpMenu")
     RegisterForRemoteEvent(akPiper, "OnItemAdded")
     RegisterForRemoteEvent(akPiper, "OnItemEquipped")
     RegisterForRemoteEvent(akPiper, "OnCombatStateChanged")
@@ -2373,8 +2659,16 @@ Function RegisterAllGameplayEvents(Actor akPlayer, Actor akPiper)
     iLastPrimaryObjSig = iCurTopObjSig
     iLastActiveQuestCount = iCurFoundActiveCount
     bRemoteEventsRegistered = true
-    iSensorEventsVersion = 212
+    iSensorEventsVersion = 213
 EndFunction
+
+Event OnMenuOpenCloseEvent(string asMenuName, bool abOpening)
+    if asMenuName == ""
+        return
+    endif
+    Debug.OpenUserLog("PiperCompanionBridge")
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_MENU] {\"menu\":\"" + asMenuName + "\",\"opening\":" + BoolToJson(abOpening) + ",\"rt\":" + Utility.GetCurrentRealTime() + "}")
+EndEvent
 
 Event Actor.OnPlayerLoadGame(Actor akSender)
     Debug.OpenUserLog("PiperCompanionBridge")
@@ -3489,7 +3783,7 @@ Event OnTimer(int aiTimerID)
         Actor kPiper = GetPiperActor()
         float fNextLoopInterval = 3.0
         if kPlayer != None && kPiper != None
-            if iSensorEventsVersion < 212 || !bQuestArraysReady
+            if iSensorEventsVersion < 213 || !bQuestArraysReady
                 RegisterAllGameplayEvents(kPlayer, kPiper)
             endif
             bool bPlayerInCombatTick = kPlayer.IsInCombat()

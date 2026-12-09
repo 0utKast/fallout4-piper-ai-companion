@@ -1667,6 +1667,39 @@ class SubtitleHUD:
                 )
                 s_btn_wiki.pack(side="left", fill="x", expand=True)
 
+                row_reflect = tk.Frame(sec_name, bg="#0D1911")
+                row_reflect.pack(side="top", fill="x", pady=3)
+                tk.Label(
+                    row_reflect,
+                    text="Silent Background Reflection:",
+                    font=("Consolas", 10, "bold"),
+                    fg="#E8F5E9",
+                    bg="#0D1911",
+                    width=28,
+                    anchor="w",
+                ).pack(side="left")
+
+                def _toggle_bg_reflection() -> None:
+                    cur_rf = bool(personas.current().get("enable_background_reflection", True))
+                    new_rf = not cur_rf
+                    personas.save_user_override("enable_background_reflection", "yes" if new_rf else "no")
+                    s_status_var.set(
+                        "Silent Reflection ON: Piper updates quest memory & faction/player views during menus/loading."
+                        if new_rf
+                        else "Silent Reflection OFF: Quest logging continues silently without LLM reflection."
+                    )
+                    _notify_ui_sync()
+
+                s_btn_reflect = tk.Button(
+                    row_reflect,
+                    font=("Consolas", 10, "bold"),
+                    relief="flat",
+                    padx=12,
+                    pady=4,
+                    command=_toggle_bg_reflection,
+                )
+                s_btn_reflect.pack(side="left", fill="x", expand=True)
+
                 row_vlog = tk.Frame(sec_name, bg="#0D1911")
                 row_vlog.pack(side="top", fill="x", pady=3)
                 tk.Label(
@@ -2187,6 +2220,14 @@ class SubtitleHUD:
                         else " 📴 Live Fallout & SS2 Wiki Quest Search: OFF (100% Offline Quest DB Only) ",
                         fg="#08110B" if ws else "#FFD54F",
                         bg="#26FF7E" if ws else "#13261A",
+                    )
+                    rf = bool(cfg_s.get("enable_background_reflection", True))
+                    s_btn_reflect.config(
+                        text=" 🧠 Silent Menu/Loading Reflection: ON (Auto-Updates Opinion & Faction Views) "
+                        if rf
+                        else " 🧠 Silent Menu/Loading Reflection: OFF (Completed Quests Recorded Only) ",
+                        fg="#08110B" if rf else "#FFD54F",
+                        bg="#26FF7E" if rf else "#13261A",
                     )
                     vl = bool(cfg_s.get("verbose_logging", False))
                     s_btn_vlog.config(
