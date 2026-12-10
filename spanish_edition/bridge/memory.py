@@ -20,11 +20,101 @@ RECAP_RULES = HERE / "prompts" / "recap.md"
 REFLECT_RULES = HERE / "prompts" / "reflect.md"
 SESSION_GAP_S = 20 * 60
 JOURNAL_MAX = 15
-JOURNAL_PROMPT_MAX = 10
+JOURNAL_PROMPT_MAX = 8
 COMPLETED_QUESTS_MAX = 30
 FACTION_VIEWS_MAX = 6
 USED_LINES_MAX = 50
 _lock = threading.Lock()
+
+_REFLECTION_HIGH_SIGNAL_EVENTS = frozenset(
+    {
+        "quest_progress",
+        "location_cleared",
+        "location_arrived",
+        "campfire",
+        "reunion",
+        "recruited",
+        "dismissed",
+        "affinity_like",
+        "affinity_love",
+        "affinity_dislike",
+        "affinity_hate",
+        "affinity_max_perk",
+        "ally_hurt",
+        "ally_healed",
+        "player_chat",
+    }
+)
+
+_TRIVIAL_CHAT_PATTERNS = (
+    "qué hacemos",
+    "que hacemos",
+    "y ahora qué",
+    "y ahora que",
+    "buen combate",
+    "buen tiro",
+    "vámonos",
+    "vamonos",
+    "sígueme",
+    "sigueme",
+    "espera aquí",
+    "espera aqui",
+    "gracias",
+    "vale",
+    "ok",
+    "hola piper",
+    "oye piper",
+    "what now",
+    "good fight",
+    "let's go",
+)
+
+
+def is_legacy_chat_dump(entry: str) -> bool:
+    s = str(entry or "").strip().lower()
+    return s.startswith("field note at ") or s.startswith("nota de campo en ")
+
+
+def is_substantive_chat(text: str) -> bool:
+    s = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not s:
+        return False
+    stripped = re.sub(r"[?!.,'\"¿¡]+", "", s).strip()
+    if stripped in _TRIVIAL_CHAT_PATTERNS or any(stripped.startswith(p) and len(stripped) <= len(p) + 6 for p in _TRIVIAL_CHAT_PATTERNS):
+        return False
+    words = s.split()
+    return len(words) >= 5 or len(s) >= 28
+
+
+def _reflection_transcript(turns: list[dict]) -> str:
+    """Construye una transcripción de alta señal para reflexión (filtra combate rutinario, botín y charlas triviales)."""
+    lines: list[str] = []
+    for t in turns[-60:]:
+        if not isinstance(t, dict):
+            continue
+        s = t.get("snapshot") or {}
+        d = t.get("decision") or {}
+        ev = str(s.get("event") or "").strip().lower()
+        if ev not in _REFLECTION_HIGH_SIGNAL_EVENTS:
+            continue
+        if ev == "player_chat":
+            ptxt = str(s.get("player_text") or "").strip()
+            if not is_substantive_chat(ptxt):
+                continue
+        when = datetime.fromisoformat(t["at"]).astimezone().strftime("%H:%M") if t.get("at") else "--:--"
+        world = s.get("world") or {}
+        place = world.get("location") or world.get("region") or s.get("location_name") or ""
+        if ev == "player_chat":
+            p_name_t = personas.player_name()
+            ptxt = str(s.get("player_text") or "").strip()[:140]
+            row = f'{when} [chat @ {place}] {p_name_t} dijo: "{ptxt}"'
+            if d.get("say"):
+                row += f' | Piper respondió: "{str(d["say"])[:140]}"'
+        else:
+            latest = ((s.get("recent_events") or [""])[-1] or "")[:140]
+            row = f"{when} [{ev}] {place}: {latest}"
+        lines.append(row)
+    return "\n".join(lines[-20:])
 
 DEFAULT_FRESH_JOURNAL_ES = [
     "Fundé Publick Occurrences en Diamond City después de que mis carteles hechos a mano salvaran mi pueblo natal del asesino de mi padre, el capitán Mayburn.",
@@ -403,7 +493,14 @@ def reflect_background(
     )
     system = rules_txt + "\n\n# Persona\n\n" + persona_text()
 
+    p_name = personas.player_name()
+    clean_prior_journal = [
+        str(j).strip()
+        for j in (st.get("journal") or [])
+        if str(j).strip() and not is_legacy_chat_dump(str(j))
+    ][-JOURNAL_PROMPT_MAX:]
     existing_dossier = {
+        "player_name": p_name,
         "affinity": st.get("affinity", 500),
         "story_flags": st.get("story_flags") or [],
         "trust": st.get("trust", 60),
@@ -411,24 +508,26 @@ def reflect_background(
         "player_opinion": st.get("player_opinion", ""),
         "world_outlook": st.get("world_outlook", ""),
         "faction_views": st.get("faction_views", {}),
-        "journal": (st.get("journal") or [])[-JOURNAL_PROMPT_MAX:],
+        "journal": clean_prior_journal,
     }
     completed_brief = [
         {
             "title": q.get("title", ""),
-            "outcome": q.get("outcome", ""),
+            "pipboy_log": q.get("outcome", ""),
             "location": q.get("location", ""),
             "new": not bool(q.get("reflected")),
         }
         for q in (st.get("completed_quests") or [])[-12:]
     ]
-    recent_activity = _transcript(turns_list[-40:]) if turns_list else "(Sin nuevos turnos de diálogo desde la última revisión.)"
+    recent_activity = _reflection_transcript(turns_list[-60:]) if turns_list else ""
+    if not recent_activity:
+        recent_activity = "(Sin eventos de alta señal ni conversaciones sustanciales desde la última revisión.)"
     body = (
         "EXISTING_DOSSIER\n"
         + json.dumps(existing_dossier, indent=1, ensure_ascii=False)
-        + "\n\nCOMPLETED_QUESTS\n"
+        + f"\n\nPLAYER_PIPBOY_QUEST_LOG (NOTA: Los logs del Pip-Boy usan 'yo'/'me'/'I'/'me' para {p_name}, NO para Piper — reescribe desde la perspectiva de Piper como compañera de {p_name})\n"
         + json.dumps(completed_brief, indent=1, ensure_ascii=False)
-        + "\n\nRECENT_ACTIVITY\n"
+        + "\n\nHIGH_SIGNAL_ACTIVITY\n"
         + recent_activity
     )
     messages = [
@@ -457,10 +556,14 @@ def reflect_background(
         clean_factions = dict(list(st["faction_views"].items())[:FACTION_VIEWS_MAX])
 
     raw_journal = r.get("journal")
-    if isinstance(raw_journal, list) and any(str(j).strip() for j in raw_journal):
-        clean_journal = [re.sub(r"\s+", " ", str(j)).strip()[:160] for j in raw_journal if str(j).strip()][-JOURNAL_PROMPT_MAX:]
+    if isinstance(raw_journal, list) and any(str(j).strip() and not is_legacy_chat_dump(str(j)) for j in raw_journal):
+        clean_journal = [
+            re.sub(r"\s+", " ", str(j)).strip()[:160]
+            for j in raw_journal
+            if str(j).strip() and not is_legacy_chat_dump(str(j))
+        ][-JOURNAL_PROMPT_MAX:]
     else:
-        clean_journal = list(st.get("journal") or DEFAULT_FRESH_JOURNAL_ES)[-JOURNAL_PROMPT_MAX:]
+        clean_journal = (clean_prior_journal or list(DEFAULT_FRESH_JOURNAL_ES))[-JOURNAL_PROMPT_MAX:]
 
     try:
         t_delta = max(-2, min(2, int(r.get("trust_delta", 0))))

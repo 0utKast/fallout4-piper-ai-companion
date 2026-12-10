@@ -271,7 +271,7 @@ _decide_lock = threading.Lock()
 
 
 def _scrub_legacy_journal(state: dict) -> tuple[dict, bool]:
-    """Auto-heals stale v2.0.3 'Hellfire Torso' / 'POIBoS101' strings from saved journal memories."""
+    """Auto-heals legacy v2.0.3 strings and drops legacy raw chat dumps from saved journal memories."""
     journal = state.get("journal")
     if not isinstance(journal, list):
         return state, False
@@ -280,6 +280,9 @@ def _scrub_legacy_journal(state: dict) -> tuple[dict, bool]:
     for entry in journal:
         if not isinstance(entry, str):
             cleaned.append(entry)
+            continue
+        if memory.is_legacy_chat_dump(entry):
+            changed = True
             continue
         upd = entry
         upd = re.sub(r"\bHellfire Torso\b", "Companion Ivy", upd, flags=re.IGNORECASE)
@@ -292,7 +295,7 @@ def _scrub_legacy_journal(state: dict) -> tuple[dict, bool]:
             changed = True
         cleaned.append(upd)
     if changed:
-        state["journal"] = cleaned
+        state["journal"] = cleaned if cleaned else list(memory.DEFAULT_FRESH_JOURNAL_EN)
     return state, changed
 
 
@@ -1291,18 +1294,11 @@ def process_snapshot(
         if not result.error and not result.problems:
             with memory._lock:
                 st = apply_decision(load_state(), result.decision)
-                if is_chat and snapshot.get("player_text") and say_text:
-                    q_snippet = snapshot["player_text"][:80]
-                    note = f"Field note at {snapshot.get('location_name', 'Commonwealth')}: {p_name} asked \"{q_snippet}\" and I replied \"{say_text[:100]}\"."
-                    journal = list(st.get("journal", []))
-                    if cfg_cur.get("ignore_repeat_questions", True):
-                        journal = [j for j in journal if f'asked "{q_snippet}"' not in j]
-                    journal.append(note)
-                    st["journal"] = journal[-10:]
                 save_state(st)
-            if say_text:
-                global _unreflected_turns
-                _unreflected_turns += 1
+            if say_text and ev in memory._REFLECTION_HIGH_SIGNAL_EVENTS:
+                if ev != "player_chat" or memory.is_substantive_chat(snapshot.get("player_text", "")):
+                    global _unreflected_turns
+                    _unreflected_turns += 1
             if say_text:
                 if hud:
                     hud.show(speaker_name, say_text)

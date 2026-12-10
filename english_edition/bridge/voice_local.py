@@ -454,18 +454,18 @@ def _sanitize_text_for_tts(text: str, lang: str = "en-us") -> str:
         return ""
     is_es = str(lang or "").lower().startswith("es")
     s = re.sub(
-        r"(?<![A-Za-z0-9À-ÿ])([A-Za-z])(?=[A-Za-z\*#@\$%!]*[\*#@\$%])[\*#@\$%!]{2,}[A-Za-z]*(?![A-Za-z0-9À-ÿ])",
+        r"(?<![A-Za-z0-9À-ÿ])([A-Za-z])(?=[A-Za-z\*#@\$%!&]*[\*#@\$%&])[\*#@\$%!&]{2,}[A-Za-z]*(?![A-Za-z0-9À-ÿ])",
         lambda m: _grawlix_word(m.group(1), is_es),
         s,
     )
     s = re.sub(
-        r"(?<![A-Za-z0-9À-ÿ])(f[\*#@\$%!]+(?:u[\*#@\$%!]*)?(?:ck|k)|sh[\*#@\$%!]+t|s[\*#@\$%!]+it|b[\*#@\$%!]+tch|d[\*#@\$%!]+mn|p[\*#@\$%!]+ta|j[\*#@\$%!]+der|m[\*#@\$%!]+erda)(?![A-Za-z0-9À-ÿ])",
+        r"(?<![A-Za-z0-9À-ÿ])(f[\*#@\$%!&]+(?:u[\*#@\$%!&]*)?(?:ck|k)|sh[\*#@\$%!&]+t|s[\*#@\$%!&]+it|b[\*#@\$%!&]+tch|d[\*#@\$%!&]+mn|p[\*#@\$%!&]+ta|j[\*#@\$%!&]+der|m[\*#@\$%!&]+erda)(?![A-Za-z0-9À-ÿ])",
         lambda m: _grawlix_word(m.group(0)[0], is_es),
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"(?<![A-Za-z0-9À-ÿ])(?=[\*#@\$%!]*[\*#@\$%])[\*#@\$%!]{2,}(?![A-Za-z0-9À-ÿ])",
+        r"(?<![A-Za-z0-9À-ÿ])(?=[\*#@\$%!&]*[\*#@\$%&])[\*#@\$%!&]{2,}(?![A-Za-z0-9À-ÿ])",
         "diablos" if is_es else "hell",
         s,
     )
