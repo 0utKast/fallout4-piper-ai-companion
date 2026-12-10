@@ -109,8 +109,8 @@ LINE_STYLES = {
         "Share a sharp piece of Commonwealth history or local knowledge (Diamond City, Broken Mask, the CPG Massacre, Goodneighbor, or pre-war Boston ruins).",
     ),
     "faction_opinion": (
-        2,
-        "Voice your honest, skeptical take on the Institute, the Brotherhood of Steel, Mayor McDonough, or why the Minutemen and Railroad matter.",
+        3,
+        "Voice your current opinion from PIPER'S EVOLVING WORLD & FACTION VIEWS (prioritizing formed live views over baseline lore) on the Minutemen, Brotherhood of Steel, Railroad, Institute, or Mayor McDonough.",
     ),
     "close_call_humor": (
         2,
@@ -134,7 +134,7 @@ LINE_STYLES = {
     ),
     "party_companion_banter": (
         4,
-        "Address or comment on our traveling companion(s) listed in SQUADMATES & LIVE ACTIONS directly using any facts from COMPANION LORE.",
+        "Address or comment directly on our traveling companion(s) in PARTY_COMPANIONS_TRAVELING_WITH_US, prioritizing your PIPER'S EVOLVING COMPANION VIEWS (and then COMPANION LORE) with warmth or banter.",
     ),
     "squad_action_observation": (
         3,
@@ -149,8 +149,8 @@ LINE_STYLES = {
         "React directly to the current sensory surroundings in SURROUNDINGS & SENSORY PERCEPTION (lighting/darkness, time of day, weather, Pip-Boy radio, or nearby fallen bodies), addressing 'Blue'.",
     ),
     "callback": (
-        1,
-        "Make a natural callback to a recent moment on the road with Blue.",
+        4,
+        "Make a natural callback to a completed quest, field note, or your formed view of 'Blue' from REMEMBERED COMPLETED QUESTS, PIPER'S FIELD NOTES (MEMORY), or PIPER'S FORMED OPINION—tying it naturally into the road ahead.",
     ),
 }
 
@@ -168,8 +168,8 @@ NON_REPORTER_LINE_STYLES = {
         "Share a sharp piece of Commonwealth history or local knowledge (Diamond City, Goodneighbor, or pre-war Boston ruins).",
     ),
     "faction_opinion": (
-        2,
-        "Voice your honest opinion on the Institute, the Brotherhood of Steel, or why ordinary people in the Minutemen and Railroad matter.",
+        3,
+        "Voice your current opinion from PIPER'S EVOLVING WORLD & FACTION VIEWS (prioritizing formed live views over baseline lore) on the Minutemen, Brotherhood of Steel, Railroad, or Institute.",
     ),
     "close_call_humor": (
         2,
@@ -185,7 +185,7 @@ NON_REPORTER_LINE_STYLES = {
     ),
     "party_companion_banter": (
         4,
-        "Address or comment on our traveling companion(s) listed in SQUADMATES & LIVE ACTIONS directly using any facts from COMPANION LORE.",
+        "Address or comment directly on our traveling companion(s) in PARTY_COMPANIONS_TRAVELING_WITH_US, prioritizing your PIPER'S EVOLVING COMPANION VIEWS (and then COMPANION LORE) with warmth or banter.",
     ),
     "squad_action_observation": (
         3,
@@ -202,6 +202,10 @@ NON_REPORTER_LINE_STYLES = {
     "curious_question": (
         2,
         "Ask Blue one short, friendly question about what life was like before the bombs or what they think of this place.",
+    ),
+    "callback": (
+        4,
+        "Make a natural callback to a completed quest, field note, or your formed view of 'Blue' from REMEMBERED COMPLETED QUESTS, PIPER'S FIELD NOTES (MEMORY), or PIPER'S FORMED OPINION—tying it naturally into the road ahead.",
     ),
 }
 
@@ -231,6 +235,7 @@ STYLE_EXEMPT = {
     "weather_changed",
     "environment_shift",
     "quest_progress",
+    "quest_completed",
     "location_cleared",
     "player_fall_damage",
     "player_vertibird",
@@ -350,6 +355,7 @@ def _clear_live_memory_state(hud: SubtitleHUD | None = None) -> None:
     _reflection_abort_ev.set()
     _unreflected_quests = 0
     _unreflected_turns = 0
+    _spoken_completed_quest_keys.clear()
     chat_history.clear()
     said_lately.clear()
     recent_styles.clear()
@@ -371,6 +377,7 @@ def _factory_reset_live_state(hud: SubtitleHUD | None = None) -> None:
     _reflection_abort_ev.set()
     _unreflected_quests = 0
     _unreflected_turns = 0
+    _spoken_completed_quest_keys.clear()
     chat_history.clear()
     said_lately.clear()
     recent_styles.clear()
@@ -396,6 +403,7 @@ _reflection_abort_ev = threading.Event()
 _last_reflection_mono = 0.0
 _unreflected_quests = 0
 _unreflected_turns = 0
+_spoken_completed_quest_keys: set[str] = set()
 
 
 def _send_kobold_abort(kobold_url: str) -> None:
@@ -551,7 +559,7 @@ def _maybe_trigger_background_reflection(
         if voice is not None and (voice.is_speaking(cooldown_s=0.35) or getattr(voice, "_currently_synthesizing", False)):
             return {"ok": False, "skipped": "voice_busy"}
         base_cd = float(cfg.get("reflection_min_cooldown_s", 300) or 300)
-        eff_cd = min(base_cd, 90.0) if _unreflected_quests >= 2 else base_cd
+        eff_cd = min(base_cd, 90.0) if _unreflected_quests >= 1 else base_cd
         now_m = time.monotonic()
         if _last_reflection_mono > 0.0 and (now_m - _last_reflection_mono) < eff_cd:
             return {"ok": False, "skipped": "cooldown"}
@@ -597,12 +605,13 @@ def pick_line_style(state: dict, snapshot: dict | None = None) -> tuple[str, str
     active_map = LINE_STYLES if prompt.is_reporter_persona() else NON_REPORTER_LINE_STYLES
     has_party = bool((snapshot or {}).get("party_companion_names"))
     has_quest = bool((snapshot or {}).get("active_quests"))
+    has_memory_callback = bool(state.get("journal") or state.get("completed_quests") or state.get("player_opinion"))
     names = [n for n in active_map if n not in recent_styles[-2:]]
     if not has_party:
         names = [n for n in names if n not in ("party_companion_banter", "squad_action_observation")]
     if not has_quest:
         names = [n for n in names if n != "active_quest_commentary"]
-    if not state.get("journal"):
+    if not has_memory_callback:
         names = [n for n in names if n != "callback"]
     if not names:
         names = [
@@ -610,6 +619,7 @@ def pick_line_style(state: dict, snapshot: dict | None = None) -> tuple[str, str
             for n in active_map
             if (has_party or n not in ("party_companion_banter", "squad_action_observation"))
             and (has_quest or n != "active_quest_commentary")
+            and (has_memory_callback or n != "callback")
         ]
     style = random.choices(names, weights=[active_map[n][0] for n in names])[0]
     recent_styles.append(style)
@@ -674,6 +684,7 @@ COMBAT_FREQUENCY_EVENTS: set[str] = {
 EXPLORATION_FREQUENCY_EVENTS: set[str] = {
     "location_arrived",
     "quest_progress",
+    "quest_completed",
     "location_cleared",
     "weather_changed",
     "environment_shift",
@@ -862,6 +873,18 @@ def process_snapshot(
         last_chat_at = time.monotonic()
 
     if ev == "telemetry_sync":
+        pl_combat_idle = bool(
+            (snapshot.get("player") or {}).get("in_combat")
+            or (snapshot.get("companion") or {}).get("in_combat")
+        )
+        if (
+            not pl_combat_idle
+            and not snapshot.get("in_menu")
+            and not (hud and hud.chat_open)
+            and not snapshot.get("vanilla_busy")
+            and (time.monotonic() - max(last_comment_at, last_chat_at)) >= 25.0
+        ):
+            _maybe_trigger_background_reflection(reason="calm_idle", voice=voice, force=False, sync_wait=False)
         return Result(dict(FALLBACK_ACTION), personas.current()["ollama_model"], 0.0)
 
     if ev == "open_chat":
@@ -1520,6 +1543,7 @@ def _snap_priority(snap: dict) -> int:
         "affinity_like",
         "affinity_dislike",
         "affinity_hate",
+        "quest_completed",
     ):
         return 3
     if ev != "heartbeat":
@@ -1628,6 +1652,48 @@ def watch_papyrus_log(hud: SubtitleHUD, voice: LocalVoice) -> None:
             pending_snaps[:] = _merge_pending_snapshot(pending_snaps, snap_item, max_items=3)
             dispatch_cv.notify()
 
+    def _schedule_quest_completed_reaction(q_entry: dict) -> None:
+        q_key_s = str(q_entry.get("quest_key") or q_entry.get("title") or "").strip()
+        if not q_key_s or q_key_s in _spoken_completed_quest_keys:
+            return
+        _spoken_completed_quest_keys.add(q_key_s)
+
+        def _delayed_emit() -> None:
+            time.sleep(3.5)
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                base_snap = dict(last_live_snapshot)
+                pl_c = bool(
+                    (base_snap.get("player") or {}).get("in_combat")
+                    or (base_snap.get("companion") or {}).get("in_combat")
+                )
+                busy = (
+                    bool(_menu_state.get("in_menu"))
+                    or bool(hud and hud.chat_open)
+                    or bool(voice and (voice.is_speaking(cooldown_s=0.5) or getattr(voice, "_currently_synthesizing", False)))
+                    or bool(base_snap.get("vanilla_busy"))
+                    or pl_c
+                )
+                if not busy:
+                    break
+                time.sleep(0.5)
+            base_snap = dict(last_live_snapshot)
+            q_title_s = str(q_entry.get("title") or "Mission").strip()
+            q_out_s = str(q_entry.get("outcome") or "").strip()
+            ev_txt = f"Completed quest '{q_title_s}': {q_out_s}" if q_out_s else f"Completed quest '{q_title_s}'."
+            q_snap = {
+                **base_snap,
+                "event": "quest_completed",
+                "ev_src": "quest_completed",
+                "completed_quest_title": q_title_s,
+                "completed_quest_outcome": q_out_s,
+                "recent_events": [ev_txt],
+                "_rx_mono": time.monotonic(),
+            }
+            _enqueue_snapshot(q_snap)
+
+        threading.Thread(target=_delayed_emit, daemon=True).start()
+
     def _dispatch_worker() -> None:
         while True:
             with dispatch_cv:
@@ -1675,7 +1741,9 @@ def watch_papyrus_log(hud: SubtitleHUD, voice: LocalVoice) -> None:
                     elif qdone_marker in line:
                         q_parsed = _parse_snap_line(line, qdone_marker)
                         if q_parsed is not None:
-                            _handle_completed_quest_marker(q_parsed)
+                            q_rec = _handle_completed_quest_marker(q_parsed)
+                            if q_rec is not None and not bool(q_parsed.get("baseline", False)):
+                                _schedule_quest_completed_reaction(q_rec)
                     elif menu_marker in line:
                         m_parsed = _parse_snap_line(line, menu_marker)
                         if m_parsed is not None:

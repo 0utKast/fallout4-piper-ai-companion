@@ -512,8 +512,8 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
         blocks.append("NOTAS DE CAMPO DE PIPER (MEMORIA): " + " | ".join(journal_raw[-3:]))
 
     combined = "\n".join(blocks).strip()
-    if len(combined) > 1150:
-        combined = combined[:1147].rstrip() + "..."
+    if len(combined) > 1950:
+        combined = combined[:1947].rstrip() + "..."
     return combined
 
 
@@ -1184,6 +1184,20 @@ def user_message(state: dict, snapshot: dict) -> str:
         lines.append(f"SITUACIÓN: {latest_event}")
         lines.append(
             f"ESTILO: ¡Acabáis de avanzar en vuestra misión activa '{q_title}' (Paso actual: '{q_obj}')! Comenta con naturalidad {addr_hint} el progreso o el siguiente paso en 1-2 frases ágiles (máximo 28 palabras) sin sonar como un menú."
+        )
+    elif event == "quest_completed":
+        cq_title = snapshot.get("completed_quest_title") or "esa misión"
+        cq_out = snapshot.get("completed_quest_outcome") or ""
+        if has_custom_name and cq_out:
+            cq_out = re.sub(r"\b(Azul|Blue)\b", p_name, cq_out)
+        lines.append(f"MISIÓN_COMPLETADA: {cq_title}")
+        if cq_out:
+            lines.append(
+                f"REGISTRO_PIPBOY (NOTA: «I/me/yo» en el diario del Pip-Boy se refiere a {p_name}, NO a Piper): {cq_out}"
+            )
+        lines.append(f"SITUACIÓN: {latest_event}")
+        lines.append(
+            f"ESTILO: ¡{p_name} y tú ACABÁIS de completar la misión '{cq_title}'! Reacciona con calidez y detalle al haber terminado '{cq_title}' {addr_hint} en 1-2 frases vivas en español (máximo 28 palabras) sin sonar como un menú."
         )
     elif event == "location_cleared":
         lines.append(f"SITUACIÓN: {latest_event}")

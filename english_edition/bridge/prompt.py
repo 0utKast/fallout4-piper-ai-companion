@@ -525,8 +525,8 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
         blocks.append("PIPER'S FIELD NOTES (MEMORY): " + " | ".join(journal_raw[-3:]))
 
     combined = "\n".join(blocks).strip()
-    if len(combined) > 1150:
-        combined = combined[:1147].rstrip() + "..."
+    if len(combined) > 1950:
+        combined = combined[:1947].rstrip() + "..."
     return combined
 
 
@@ -1202,6 +1202,20 @@ def user_message(state: dict, snapshot: dict) -> str:
         lines.append(f"SITUATION: {latest_event}")
         lines.append(
             f"STYLE: We just advanced our active quest '{q_title}' (Current step: '{q_obj}')! Comment naturally to {addr_hint} on our progress or suggest our next move in 1-2 crisp sentences (max 28 words) without sounding like a game menu."
+        )
+    elif event == "quest_completed":
+        cq_title = snapshot.get("completed_quest_title") or "that job"
+        cq_out = snapshot.get("completed_quest_outcome") or ""
+        if has_custom_name and cq_out:
+            cq_out = re.sub(r"\bBlue\b", p_name, cq_out)
+        lines.append(f"COMPLETED_QUEST: {cq_title}")
+        if cq_out:
+            lines.append(
+                f"PIPBOY_LOG_OUTCOME (NOTE: 'I'/'me' in Pip-Boy logs refers to {p_name}, NOT Piper): {cq_out}"
+            )
+        lines.append(f"SITUATION: {latest_event}")
+        lines.append(
+            f"STYLE: You and {p_name} JUST finished the quest '{cq_title}'! React warmly and specifically to completing '{cq_title}' with {addr_hint} in 1-2 vivid sentences (max 28 words) without sounding like a game UI."
         )
     elif event == "location_cleared":
         lines.append(f"SITUATION: {latest_event}")

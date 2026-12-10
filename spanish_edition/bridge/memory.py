@@ -30,6 +30,7 @@ _lock = threading.Lock()
 _REFLECTION_HIGH_SIGNAL_EVENTS = frozenset(
     {
         "quest_progress",
+        "quest_completed",
         "location_cleared",
         "location_arrived",
         "campfire",
@@ -276,21 +277,32 @@ def record_completed_quest(
     return st, True
 
 
+def _repair_llm_json_text(text: str) -> str:
+    """Aplica reparaciones estructurales seguras para fallos de puntuación JSON en modelos locales."""
+    repaired = (text or "").replace("\u201c", "'").replace("\u201d", "'")
+    repaired = re.sub(r",\s*([}\]])", r"\1", repaired)
+    repaired = re.sub(r'(["\d\}\]]|true|false|null)[ \t]*\r?\n([ \t]*")', r'\1,\n\2', repaired)
+    return repaired
+
+
 def _parse_llm_json(raw_text: str) -> dict:
     txt = (raw_text or "").strip()
     if txt.startswith("```"):
         txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.S | re.I).strip()
-    try:
-        parsed = json.loads(txt)
-        if isinstance(parsed, dict):
-            return parsed
-    except Exception:
-        pass
+    candidates = [txt]
     m = re.search(r"\{.*\}", txt, flags=re.S)
     if m:
-        parsed = json.loads(m.group(0))
-        if isinstance(parsed, dict):
-            return parsed
+        block = m.group(0).strip()
+        if block not in candidates:
+            candidates.append(block)
+    for cand in candidates:
+        for attempt_txt in (cand, _repair_llm_json_text(cand)):
+            try:
+                parsed = json.loads(attempt_txt)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
     raise ValueError("La respuesta de reflexión no contiene JSON válido")
 
 
@@ -436,11 +448,11 @@ def _call_reflection_llm(messages: list[dict], model: str | None = None) -> dict
     llm_backend = cfg.get("llm_backend", "auto")
     kobold_url = str(cfg.get("koboldcpp_url", "http://127.0.0.1:5001") or "http://127.0.0.1:5001").rstrip("/")
 
-    def _run_kobold() -> dict:
+    def _run_kobold(msg_list: list[dict], max_tok: int, temp: float) -> dict:
         payload = {
-            "messages": messages,
-            "max_tokens": 320,
-            "temperature": 0.45,
+            "messages": msg_list,
+            "max_tokens": max_tok,
+            "temperature": temp,
             "response_format": {"type": "json_object"},
             "stream": False,
         }
@@ -450,35 +462,49 @@ def _call_reflection_llm(messages: list[dict], model: str | None = None) -> dict
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=25.0) as resp:
+        with urllib.request.urlopen(req, timeout=35.0) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         return _parse_llm_json(raw["choices"][0]["message"]["content"])
 
-    if llm_backend == "koboldcpp":
-        return _run_kobold()
+    def _run_ollama_or_auto(msg_list: list[dict], max_tok: int, temp: float) -> dict:
+        if llm_backend == "koboldcpp":
+            return _run_kobold(msg_list, max_tok, temp)
+        payload = {
+            "model": model_name,
+            "messages": msg_list,
+            "format": REFLECTION_SCHEMA,
+            "stream": False,
+            "keep_alive": -1,
+            "options": {"temperature": temp, "repeat_penalty": 1.15, "num_ctx": 4096, "num_predict": max_tok},
+        }
+        req = urllib.request.Request(
+            f"{OLLAMA_URL}/api/chat",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=35.0) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            return _parse_llm_json(raw["message"]["content"])
+        except Exception:
+            if llm_backend == "auto":
+                return _run_kobold(msg_list, max_tok, temp)
+            raise
 
-    payload = {
-        "model": model_name,
-        "messages": messages,
-        "format": REFLECTION_SCHEMA,
-        "stream": False,
-        "keep_alive": -1,
-        "options": {"temperature": 0.45, "repeat_penalty": 1.15, "num_ctx": 4096, "num_predict": 320},
-    }
-    req = urllib.request.Request(
-        f"{OLLAMA_URL}/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(req, timeout=25.0) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        return _parse_llm_json(raw["message"]["content"])
-    except Exception:
-        if llm_backend == "auto":
-            return _run_kobold()
-        raise
+        return _run_ollama_or_auto(messages, max_tok=640, temp=0.35)
+    except (json.JSONDecodeError, ValueError):
+        retry_messages = list(messages) + [
+            {
+                "role": "user",
+                "content": (
+                    "CORRECCIÓN DE FORMATO CRÍTICA: Devuelve únicamente JSON compacto y estrictamente válido que cumpla REFLECTION_SCHEMA, "
+                    "con comillas ASCII rectas, comas correctas entre claves y sin comas sobrantes al final."
+                ),
+            }
+        ]
+        return _run_ollama_or_auto(retry_messages, max_tok=720, temp=0.20)
 
 
 def reflect_background(
