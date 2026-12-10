@@ -1068,8 +1068,12 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
     mem_world_txt.pack(fill="x", pady=(2, 8))
 
     tk.Label(memory_inner, text="Posturas sobre Facciones (una por línea como 'Facción: Opinión de Piper'):", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
-    mem_factions_txt = tk.Text(memory_inner, height=5, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
+    mem_factions_txt = tk.Text(memory_inner, height=4, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
     mem_factions_txt.pack(fill="x", pady=(2, 8))
+
+    tk.Label(memory_inner, text="Posturas sobre Compañeros (una por línea como 'Compañero: Opinión de Piper'):", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
+    mem_companions_txt = tk.Text(memory_inner, height=4, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
+    mem_companions_txt.pack(fill="x", pady=(2, 8))
 
     tk.Label(memory_inner, text="Notas de Campo / Diario Episódico (una entrada por línea):", font=("Consolas", 9, "bold"), fg="#FFD54F", bg="#0D1911").pack(anchor="w")
     mem_journal_txt = tk.Text(memory_inner, height=6, font=("Consolas", 10), fg="#E8F5E9", bg="#070E0A", insertbackground="#26FF7E", relief="flat", wrap="word", padx=8, pady=6)
@@ -1102,7 +1106,7 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         last_ref = str(st.get("last_reflection_at") or "Nunca")[:19].replace("T", " ")
         c_quests = st.get("completed_quests") or []
         mem_meta_var.set(
-            f"Reflexiones: {ref_cnt} | Última revisión: {last_ref} | Misiones registradas: {len(c_quests)} | Confianza: {st.get('trust', 60)} | Respeto: {st.get('respect', 55)}"
+            f"Reflexiones: {ref_cnt} | Última revisión: {last_ref} | Misiones: {len(c_quests)} | Compañeros: {len(st.get('companion_views') or {})} | Confianza: {st.get('trust', 60)} | Respeto: {st.get('respect', 55)}"
         )
         mem_player_op_txt.delete("1.0", "end")
         mem_player_op_txt.insert("1.0", st.get("player_opinion") or "")
@@ -1111,6 +1115,9 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         f_lines = [f"{fk}: {fv}" for fk, fv in (st.get("faction_views") or {}).items()]
         mem_factions_txt.delete("1.0", "end")
         mem_factions_txt.insert("1.0", "\n".join(f_lines))
+        c_lines = [f"{ck}: {cv}" for ck, cv in (st.get("companion_views") or {}).items()]
+        mem_companions_txt.delete("1.0", "end")
+        mem_companions_txt.insert("1.0", "\n".join(c_lines))
         mem_journal_txt.delete("1.0", "end")
         mem_journal_txt.insert("1.0", "\n".join(st.get("journal") or []))
         q_lines = []
@@ -1141,6 +1148,17 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
                 if len(new_factions) >= memory.FACTION_VIEWS_MAX:
                     break
             st["faction_views"] = new_factions
+            new_companions: dict[str, str] = {}
+            for line in mem_companions_txt.get("1.0", "end").splitlines():
+                if ":" in line:
+                    ck, cv = line.split(":", 1)
+                    ck_s = ck.strip()[:48]
+                    cv_s = cv.strip()[:160]
+                    if ck_s and cv_s:
+                        new_companions[ck_s] = cv_s
+                if len(new_companions) >= memory.COMPANION_VIEWS_MAX:
+                    break
+            st["companion_views"] = new_companions
             j_lines = [ln.strip()[:160] for ln in mem_journal_txt.get("1.0", "end").splitlines() if ln.strip()]
             st["journal"] = j_lines[-memory.JOURNAL_PROMPT_MAX:] if j_lines else list(memory.DEFAULT_FRESH_JOURNAL_ES)
             payload = json.dumps(st, indent=2, ensure_ascii=False)

@@ -23,6 +23,7 @@ JOURNAL_MAX = 15
 JOURNAL_PROMPT_MAX = 8
 COMPLETED_QUESTS_MAX = 30
 FACTION_VIEWS_MAX = 6
+COMPANION_VIEWS_MAX = 6
 USED_LINES_MAX = 50
 _lock = threading.Lock()
 
@@ -165,15 +166,19 @@ REFLECTION_SCHEMA = {
             "type": "object",
             "description": "Up to 6 relevant Commonwealth/mod factions mapped to concise first-person views.",
         },
+        "companion_views": {
+            "type": "object",
+            "description": "Up to 6 encountered traveling companions/allies mapped to concise evolving first-person views.",
+        },
         "journal": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Consolidated first-person field notes (max 10 short entries).",
+            "description": "Consolidated first-person field notes (max 8 short milestone entries).",
         },
         "trust_delta": {"type": "integer", "enum": [-2, -1, 0, 1, 2]},
         "respect_delta": {"type": "integer", "enum": [-2, -1, 0, 1, 2]},
     },
-    "required": ["player_opinion", "world_outlook", "faction_views", "journal", "trust_delta", "respect_delta"],
+    "required": ["player_opinion", "world_outlook", "faction_views", "companion_views", "journal", "trust_delta", "respect_delta"],
     "additionalProperties": False,
 }
 
@@ -185,7 +190,7 @@ def ensure_memory_schema(state: dict) -> dict:
     out = dict(state)
     out.setdefault("trust", 60)
     out.setdefault("respect", 55)
-    out.setdefault("affinity", 500)
+    out.setdefault("affinity", 0)
     out.setdefault("story_flags", [])
     out.setdefault("journal", list(DEFAULT_FRESH_JOURNAL_EN))
     if not isinstance(out.get("completed_quests"), list):
@@ -194,6 +199,8 @@ def ensure_memory_schema(state: dict) -> dict:
         out["player_opinion"] = ""
     if not isinstance(out.get("faction_views"), dict):
         out["faction_views"] = {}
+    if not isinstance(out.get("companion_views"), dict):
+        out["companion_views"] = {}
     if not isinstance(out.get("world_outlook"), str):
         out["world_outlook"] = ""
     if not isinstance(out.get("last_reflection_at"), str):
@@ -496,15 +503,35 @@ def reflect_background(
         for j in (st.get("journal") or [])
         if str(j).strip() and not is_legacy_chat_dump(str(j))
     ][-JOURNAL_PROMPT_MAX:]
+    observed_squad: list[str] = []
+    for t in turns_list[-60:]:
+        if not isinstance(t, dict):
+            continue
+        snap_t = t.get("snapshot") or {}
+        for cn in snap_t.get("party_companion_names") or []:
+            cns = str(cn or "").strip()
+            if cns and cns not in observed_squad:
+                observed_squad.append(cns)
+        for role_k, name_k in (("killer_role", "killer_name"), ("healer_role", "healer_name")):
+            if str(snap_t.get(role_k) or "").strip().lower() == "ally":
+                an = str(snap_t.get(name_k) or "").strip()
+                if an and an not in observed_squad:
+                    observed_squad.append(an)
+        ally_n = str(snap_t.get("ally_name") or "").strip()
+        if ally_n and ally_n not in observed_squad:
+            observed_squad.append(ally_n)
+
     existing_dossier = {
         "player_name": p_name,
-        "affinity": st.get("affinity", 500),
+        "affinity": st.get("affinity", 0),
         "story_flags": st.get("story_flags") or [],
         "trust": st.get("trust", 60),
         "respect": st.get("respect", 55),
         "player_opinion": st.get("player_opinion", ""),
         "world_outlook": st.get("world_outlook", ""),
         "faction_views": st.get("faction_views", {}),
+        "companion_views": st.get("companion_views", {}),
+        "observed_squadmates": observed_squad[:8],
         "journal": clean_prior_journal,
     }
     completed_brief = [
@@ -552,6 +579,19 @@ def reflect_background(
     elif isinstance(st.get("faction_views"), dict):
         clean_factions = dict(list(st["faction_views"].items())[:FACTION_VIEWS_MAX])
 
+    raw_companions = r.get("companion_views")
+    clean_companions: dict[str, str] = {}
+    if isinstance(raw_companions, dict):
+        for ck, cv in list(raw_companions.items()):
+            k_clean = re.sub(r"\s+", " ", str(ck or "")).strip()[:48]
+            v_clean = re.sub(r"\s+", " ", str(cv or "")).strip()[:160]
+            if k_clean and v_clean:
+                clean_companions[k_clean] = v_clean
+            if len(clean_companions) >= COMPANION_VIEWS_MAX:
+                break
+    elif isinstance(st.get("companion_views"), dict):
+        clean_companions = dict(list(st["companion_views"].items())[:COMPANION_VIEWS_MAX])
+
     raw_journal = r.get("journal")
     if isinstance(raw_journal, list) and any(str(j).strip() and not is_legacy_chat_dump(str(j)) for j in raw_journal):
         clean_journal = [
@@ -576,6 +616,7 @@ def reflect_background(
     st["player_opinion"] = p_op
     st["world_outlook"] = w_out
     st["faction_views"] = clean_factions
+    st["companion_views"] = clean_companions
     st["journal"] = clean_journal
     for q in st["completed_quests"]:
         if isinstance(q, dict):
@@ -600,6 +641,7 @@ def reflect_background(
                         "player_opinion": p_op,
                         "world_outlook": w_out,
                         "faction_views": clean_factions,
+                        "companion_views": clean_companions,
                         "journal_count": len(clean_journal),
                         "trust_delta": t_delta,
                         "respect_delta": r_delta,
@@ -635,14 +677,14 @@ def clear_episodic_memory(preserve_progression: bool = True) -> dict:
         GLOBAL_DIR / "state" / "piper.json",
     ]
     with _lock:
-        saved_affinity = 500
+        saved_affinity = 0
         saved_flags: list[str] = []
         if preserve_progression:
             for sp in state_paths:
                 if sp.is_file():
                     try:
                         existing = json.loads(sp.read_text(encoding="utf-8"))
-                        saved_affinity = int(existing.get("affinity", 500))
+                        saved_affinity = int(existing.get("affinity", 0))
                         saved_flags = list(existing.get("story_flags") or [])
                         break
                     except Exception:
@@ -660,6 +702,7 @@ def clear_episodic_memory(preserve_progression: bool = True) -> dict:
             "completed_quests": [],
             "player_opinion": "",
             "faction_views": {},
+            "companion_views": {},
             "world_outlook": "",
             "last_reflection_at": "",
             "reflection_count": 0,

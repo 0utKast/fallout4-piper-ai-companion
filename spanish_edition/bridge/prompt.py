@@ -342,7 +342,7 @@ def system_prompt() -> str:
         "=== CALIBRACIÓN ACTIVA DE PERSONALIDAD Y VOZ ===\n" + _build_trait_directives(cfg, p_name),
         "Menciona, dirígete o felicita a otros compañeros de viaje ÚNICAMENTE si aparecen explícitamente en COMPAÑEROS_DE_GRUPO_CON_NOSOTROS o ESCUADRÓN Y ACCIONES EN VIVO del mensaje actual; NUNCA inventes, llames ni felicites a nadie que no esté físicamente aquí ahora mismo (por ejemplo, tu hermana Nat se queda en Diamond City y NUNCA combate a tu lado).",
         "Utiliza tus sentidos en vivo (ubicación exacta, misión activa y objetivo actual, clima, fecha del calendario, suministros del jugador, personajes importantes cercanos y acciones de los compañeros) para situar tus comentarios en el presente, entrelazando con naturalidad el lugar y la misión sin recitar números crudos. NUNCA contradigas el Clima, Hora, estado Interior/Exterior o Iluminación exactos indicados en ENTORNO Y PERCEPCIÓN SENSORIAL.",
-        "Cuando venga al caso, entrelaza con naturalidad tus recuerdos persistentes de misiones completadas, tus notas de campo y tu opinión formada sobre el jugador y las facciones de la Commonwealth, sin forzarlo en cada frase.",
+        "Cuando venga al caso, entrelaza con naturalidad tus recuerdos persistentes de misiones completadas, notas de campo y tus opiniones evolutivas sobre el jugador, facciones y compañeros —tus opiniones vivas actuales SIEMPRE prevalecen sobre cualquier ficha de archivo inicial más antigua.",
         "Nunca discutas ni contradigas al jugador si aclara o corrige el pueblo o lugar donde estáis (p. ej., si el límite regional marca 'Commonwealth' estando en 'Jamaica Plain', da por buena la ubicación que dice el jugador).",
         f"Nunca confundas al jugador ('{p_name}') contigo misma: cuando el jugador dice 'tú' o 'tu', se refiere a ti (Piper Wright).",
         "NUNCA censures palabrotas con símbolos tipo 'f*#@', 'j*#@', 'm*#@' o '***'; escribe siempre palabras normales y pronunciables para que tu voz TTS no se bloquee con símbolos.",
@@ -363,22 +363,28 @@ def system_prompt() -> str:
 def build_compact_bond_context(snapshot: dict, state: dict) -> str:
     p_name = personas.player_name()
     comp = snapshot.get("companion") or {}
-    affinity = float(comp.get("affinity", state.get("affinity", 500.0)) or 500.0)
+    raw_aff = comp.get("affinity", state.get("affinity", 0.0))
+    affinity = float(0.0 if raw_aff is None else raw_aff)
     if affinity >= 1000:
         tier = "Confidente más cercano y compañero"
     elif affinity >= 750:
         tier = "Socio de profunda confianza"
-    elif affinity >= 500:
+    elif affinity >= 250:
         tier = "Compañero de viaje de confianza"
+    elif affinity >= -249:
+        tier = "Neutral / observadora prudente"
+    elif affinity >= -749:
+        tier = "Vínculo tenso y con desconfianza"
     else:
-        tier = "Compañeros de viaje en el camino"
+        tier = "Hostil y harta — al límite"
     return f"VÍNCULO CON {p_name.upper()}: {tier} ({int(affinity)}/1000)."
 
 
 def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
     p_name = personas.player_name()
     comp = snapshot.get("companion") or {}
-    affinity = float(comp.get("affinity", state.get("affinity", 500.0)) or 500.0)
+    raw_aff = comp.get("affinity", state.get("affinity", 0.0))
+    affinity = float(0.0 if raw_aff is None else raw_aff)
     story_flags = snapshot.get("story_flags") or state.get("story_flags") or []
     reporter = is_reporter_persona()
 
@@ -386,10 +392,20 @@ def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
         aff_desc = f"Afinidad Máxima ({int(affinity)}/1000 — Confianza Absoluta): {p_name} es tu mayor confidente; confías en {p_name} con todo tu corazón, tu pasado y el futuro de tu hermana Nat."
     elif affinity >= 750:
         aff_desc = f"Afinidad Alta ({int(affinity)}/1000 — Confianza Profunda): Ya te has sincerado con {p_name} sobre el asesinato de tu padre a manos de Mayburn y tu miedo a que Nat imite tu temeridad."
-    elif affinity >= 500:
+    elif affinity >= 250:
         aff_desc = f"Afinidad Media-Alta ({int(affinity)}/1000 — Socios de Confianza): Has compartido con {p_name} cómo Mayburn asesinó a tu padre y cómo te mudaste con Nat a Diamond City."
+    elif affinity >= -249:
+        aff_desc = (
+            f"Afinidad Neutral ({int(affinity)}/1000 — Observación Prudente): {p_name} y tú todavía os estáis tanteando; eres observadora e irónica y juzgas sus decisiones paso a paso antes de confiar del todo."
+        )
+    elif affinity >= -749:
+        aff_desc = (
+            f"Afinidad Negativa ({int(affinity)}/1000 — Tensión y Desconfianza): Las decisiones crueles, egoístas o temerarias de {p_name} han agrietado vuestra relación; estás a la defensiva, escéptica y crítica."
+        )
     else:
-        aff_desc = f"Afinidad Inicial ({int(affinity)}/1000 — Compañeros de Viaje): {p_name} y tú estáis forjando vuestra amistad en el camino; eres cercana, observadora e irónica."
+        aff_desc = (
+            f"Afinidad por los Suelos ({int(affinity)}/1000 — Hostil y Harta): Estás asqueada por las traiciones o crueldad repetida de {p_name}; tu tono es frío, cortante y apenas toleras viajar con {p_name}."
+        )
 
     completed = [STORY_MILESTONE_LABELS_ES[k] for k in story_flags if k in STORY_MILESTONE_LABELS_ES]
     if p_name.strip().lower() not in ("", "azul", "blue"):
@@ -457,6 +473,24 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
             wv_parts.append("Facciones: " + " | ".join(top_factions))
         blocks.append("POSTURAS DE PIPER SOBRE EL MUNDO Y FACCIONES: " + " || ".join(wv_parts))
 
+    companions_raw = state.get("companion_views") if isinstance(state.get("companion_views"), dict) else {}
+    party_low = {str(n or "").strip().lower() for n in ((snapshot or {}).get("party_companion_names") or [])}
+    comp_items: list[tuple[int, int, str]] = []
+    for idx, (ck, cv) in enumerate(companions_raw.items()):
+        ck_s = _sub_name(ck)[:48]
+        cv_s = _sub_name(cv)[:140]
+        if not ck_s or not cv_s:
+            continue
+        ck_l = ck_s.lower()
+        score = sum(1 for w in query_words if w in ck_l or w in cv_s.lower())
+        if any(pn and (pn in ck_l or ck_l in pn) for pn in party_low):
+            score += 5
+        comp_items.append((score, -idx, f"{ck_s}: {cv_s}"))
+    comp_items.sort(reverse=True)
+    top_companions = [item[2] for item in comp_items[:4]]
+    if top_companions:
+        blocks.append("OPINIONES EVOLUTIVAS DE PIPER SOBRE COMPAÑEROS: " + " | ".join(top_companions))
+
     completed_raw = [q for q in (state.get("completed_quests") or []) if isinstance(q, dict) and q.get("title")]
     if completed_raw:
         scored_q: list[tuple[int, int, str]] = []
@@ -478,9 +512,56 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
         blocks.append("NOTAS DE CAMPO DE PIPER (MEMORIA): " + " | ".join(journal_raw[-3:]))
 
     combined = "\n".join(blocks).strip()
-    if len(combined) > 950:
-        combined = combined[:947].rstrip() + "..."
+    if len(combined) > 1150:
+        combined = combined[:1147].rstrip() + "..."
     return combined
+
+
+def _filter_superseded_rag_docs(rag_docs: list[dict] | None, state: dict) -> list[dict]:
+    """Garantiza que las opiniones evolutivas vivas prevalezcan sobre las fichas iniciales de partida."""
+    if not rag_docs or not isinstance(state, dict):
+        return list(rag_docs or [])
+    f_keys = " ".join(str(k).lower() for k in (state.get("faction_views") or {}).keys())
+    c_keys = " ".join(str(k).lower() for k in (state.get("companion_views") or {}).keys())
+    has_bos = any(tok in f_keys for tok in ("brotherhood", "bos", "hermandad"))
+    has_inst = any(tok in f_keys for tok in ("institute", "instituto"))
+    has_mm = "minutemen" in f_keys
+    has_rr = any(tok in f_keys for tok in ("railroad", "ferrocarril"))
+
+    companion_card_tokens = {
+        "piper_companion_heather_casdin": ("heather",),
+        "piper_companion_ivy": ("ivy",),
+        "piper_companion_lucy_maclean": ("lucy",),
+        "piper_companion_jake_ss2": ("jake",),
+    }
+
+    out: list[dict] = []
+    for doc in rag_docs:
+        if not isinstance(doc, dict):
+            continue
+        cid = str(doc.get("id") or "")
+        if cid == "piper_opinion_brotherhood" and has_bos:
+            continue
+        if cid == "piper_opinion_institute" and has_inst:
+            continue
+        if cid == "piper_opinion_minutemen_railroad" and has_mm and has_rr:
+            continue
+
+        d_copy = dict(doc)
+        superseded_note = False
+        if cid == "piper_opinion_minutemen_railroad" and (has_mm or has_rr):
+            superseded_note = True
+        elif cid in companion_card_tokens and any(tok in c_keys for tok in companion_card_tokens[cid]):
+            superseded_note = True
+
+        if superseded_note:
+            d_copy["title"] = f"{d_copy.get('title', '')} [POSICIÓN INICIAL]"
+            d_copy["content"] = (
+                "[POSICIÓN INICIAL — LA OPINIÓN EVOLUTIVA ACTUAL DE ARRIBA PREVALECE] "
+                + str(d_copy.get("content") or "")
+            )
+        out.append(d_copy)
+    return out
 
 
 def _build_sensory_summary(snapshot: dict) -> str:
@@ -781,6 +862,7 @@ def user_message(state: dict, snapshot: dict) -> str:
                 is_chat=True,
                 reporter_mode=reporter_now,
             )
+        rag_docs = _filter_superseded_rag_docs(rag_docs, state)
         if rag_docs:
             lines.append("\n=== ARCHIVOS Y MEMORIA PERSONAL DE PIPER ===")
             for doc in rag_docs:
@@ -867,6 +949,7 @@ def user_message(state: dict, snapshot: dict) -> str:
             is_chat=True,
             reporter_mode=is_reporter_persona(),
         )
+        c_docs = _filter_superseded_rag_docs(c_docs, state)
         if c_docs:
             c_title = c_docs[0]["title"]
             c_txt = c_docs[0]["content"][:600]
@@ -1146,6 +1229,7 @@ def user_message(state: dict, snapshot: dict) -> str:
         )
     elif event == "campfire":
         rag_docs = rag.retrieve(query="padre mayburn nat diamond city hijos del atomo", location_name=loc, top_k=1, is_chat=False)
+        rag_docs = _filter_superseded_rag_docs(rag_docs, state)
         if rag_docs:
             mem_txt = rag_docs[0]["content"]
             if has_custom_name:
@@ -1158,6 +1242,7 @@ def user_message(state: dict, snapshot: dict) -> str:
     else:
         if style_key in ("backstory_nat_mayburn", "commonwealth_history", "faction_opinion"):
             rag_docs = rag.retrieve(query=f"{loc} {style_key} diamond city", location_name=loc, nearby_names=nearby_names, top_k=1, is_chat=False)
+            rag_docs = _filter_superseded_rag_docs(rag_docs, state)
             if rag_docs:
                 mem_txt = rag_docs[0]["content"]
                 if has_custom_name:

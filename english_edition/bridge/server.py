@@ -74,7 +74,7 @@ FO4_USER_LOG = FO4_USER_LOGS[0]
 DEFAULT_STATE = {
     "trust": 60,
     "respect": 55,
-    "affinity": 500,
+    "affinity": 0,
     "story_flags": [],
     "companion_name": "Piper Wright",
     "newspaper": "Publick Occurrences (Diamond City)",
@@ -86,6 +86,7 @@ DEFAULT_STATE = {
     "completed_quests": [],
     "player_opinion": "",
     "faction_views": {},
+    "companion_views": {},
     "world_outlook": "",
     "last_reflection_at": "",
     "reflection_count": 0,
@@ -493,6 +494,7 @@ def _run_reflection_worker(reason: str, force: bool = False) -> dict:
             latest_st["player_opinion"] = updated_st.get("player_opinion", "")
             latest_st["world_outlook"] = updated_st.get("world_outlook", "")
             latest_st["faction_views"] = updated_st.get("faction_views", {})
+            latest_st["companion_views"] = updated_st.get("companion_views", {})
             latest_st["journal"] = updated_st.get("journal", [])
             latest_st["trust"] = updated_st.get("trust", latest_st.get("trust", 60))
             latest_st["respect"] = updated_st.get("respect", latest_st.get("respect", 55))
@@ -509,12 +511,12 @@ def _run_reflection_worker(reason: str, force: bool = False) -> dict:
         _unreflected_turns = 0
         ms = int(round((time.perf_counter() - t0) * 1000.0))
         print(
-            f"[Reflect] Updated persistent memory & views ({reason}, {ms} ms, quests={len(latest_st.get('completed_quests') or [])}, factions={len(latest_st.get('faction_views') or {})}).",
+            f"[Reflect] Updated persistent memory & views ({reason}, {ms} ms, quests={len(latest_st.get('completed_quests') or [])}, factions={len(latest_st.get('faction_views') or {})}, companions={len(latest_st.get('companion_views') or {})}).",
             flush=True,
         )
         diag_log.emit(
             "REFLECT_DONE",
-            f"reason={reason} ms={ms} factions={len(latest_st.get('faction_views') or {})} opinion={latest_st.get('player_opinion', '')!r}",
+            f"reason={reason} ms={ms} factions={len(latest_st.get('faction_views') or {})} companions={len(latest_st.get('companion_views') or {})} opinion={latest_st.get('player_opinion', '')!r}",
             event="background_reflection",
         )
         return {"ok": True, "ms": ms, "reflection": reflection_out, "state": latest_st}
