@@ -504,12 +504,31 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
     if top_companions:
         blocks.append("PIPER'S EVOLVING COMPANION VIEWS: " + " | ".join(top_companions))
 
+    def _reframe_pipboy_pov(text: str) -> str:
+        s = (text or "").strip()
+        if not s:
+            return ""
+        s = re.sub(r"\bI['\u2019]ve\b", f"{p_name} has", s)
+        s = re.sub(r"\bI['\u2019]m\b", f"{p_name} is", s)
+        s = re.sub(r"\bI['\u2019]ll\b", f"{p_name} will", s)
+        s = re.sub(r"\bI['\u2019]d\b", f"{p_name} would", s)
+        s = re.sub(r"\bI\s+have\b", f"{p_name} has", s)
+        s = re.sub(r"\bI\s+am\b", f"{p_name} is", s)
+        s = re.sub(r"\bI\s+was\b", f"{p_name} was", s)
+        s = re.sub(r"\bI\s+(?=[a-z])", f"{p_name} ", s)
+        s = re.sub(r"\bmy\b", f"{p_name}'s", s, flags=re.IGNORECASE)
+        s = re.sub(r"\bme\b", p_name, s)
+        return re.sub(r"\s{2,}", " ", s).strip()
+
     completed_raw = [q for q in (state.get("completed_quests") or []) if isinstance(q, dict) and q.get("title")]
     if completed_raw:
+        from memory import sanitize_completed_quest_entry
+
         scored_q: list[tuple[int, int, str]] = []
         for idx, q in enumerate(completed_raw):
-            q_title = _sub_name(q.get("title") or "")[:90]
-            q_out = _sub_name(q.get("outcome") or "")[:140]
+            c_title, c_out = sanitize_completed_quest_entry(q.get("title") or "", q.get("outcome") or "")
+            q_title = _sub_name(c_title or (q.get("title") or ""))[:90]
+            q_out = _reframe_pipboy_pov(_sub_name(c_out))[:155]
             q_loc = _sub_name(q.get("location") or "")
             q_blob = f"{q_title} {q_out} {q_loc}".lower()
             hits = sum(1 for w in query_words if w in q_blob)
@@ -518,7 +537,10 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
             scored_q.append((hits, is_live_new * 100 + idx, line))
         scored_q.sort(reverse=True)
         picked_q = [item[2] for item in scored_q[:4]]
-        blocks.append("REMEMBERED COMPLETED QUESTS & OUTCOMES: " + " | ".join(picked_q))
+        blocks.append(
+            f"REMEMBERED COMPLETED QUESTS & OUTCOMES (Pip-Boy log of jobs {p_name} finished with you — do NOT claim you did them alone): "
+            + " | ".join(picked_q)
+        )
 
     journal_raw = [_sub_name(j)[:150] for j in (state.get("journal") or []) if str(j).strip()]
     if journal_raw:

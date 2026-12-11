@@ -184,6 +184,83 @@ REFLECTION_SCHEMA = {
 }
 
 
+_CAMEL_ALIAS_TOKEN_RE = re.compile(
+    r"\b(?:Hostile)?(?:Workshop|Settlement|Dungeon|Target|My|Quest|Radiant|Boss)"
+    r"(?:Location|Settlement|Workshop|Target|Alias|Boss|NPC)\b"
+)
+_TURNIN_SENTENCE_PATTERNS = (
+    re.compile(
+        r"\b(?:i\s+need\s+to|i\s+should|i\s+must|need\s+to|should|time\s+to|better)\s+"
+        r"(?:let\b.*\bknow|tell\b|report\s+back|return\s+to|talk\s+to|speak\s+(?:to|with)|"
+        r"inform\b|head\s+back\s+to|check\s+in\s+with)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:he|she|they)(?:'ll|\s+will)\s+be\s+(?:excited|glad|happy|pleased)\s+to\s+(?:know|hear)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _alias_fallback_en(alias_name: str) -> str:
+    low = (alias_name or "").lower()
+    if "workshop" in low or "settlement" in low:
+        return "the settlement"
+    if any(tok in low for tok in ("location", "dungeon", "site", "camp", "area")):
+        return "that location"
+    return "the target"
+
+
+def sanitize_completed_quest_entry(title: str, outcome: str) -> tuple[str, str]:
+    """Cleans unresolved Fallout alias tokens and stale pre-turn-in reminders from completed quests."""
+    t_clean = (title or "").strip()
+    if t_clean:
+        t_clean = re.sub(r"\s*:\s*<Alias=[^>]+>", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(r"\s*-\s*<Alias=[^>]+>", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(r"\(\s*<Alias=[^>]+>\s*\)", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(r"<Alias=[^>]+>", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(
+            r"\s*[:\-]\s*(?:Hostile)?(?:Workshop|Settlement|Dungeon|Target|My|Quest|Radiant|Boss)"
+            r"(?:Location|Settlement|Workshop|Target|Alias|Boss|NPC)\b",
+            "",
+            t_clean,
+        )
+        t_clean = _CAMEL_ALIAS_TOKEN_RE.sub("", t_clean)
+        t_clean = re.sub(r"<[^>]+>", "", t_clean)
+        t_clean = re.sub(r"\s{2,}", " ", t_clean).strip(" :-,\t\r\n")
+
+    o_clean = (outcome or "").strip()
+    if o_clean:
+        o_clean = re.sub(
+            r"<Alias\s*=\s*([A-Za-z0-9_]+)(?:\.[^>]*)?>",
+            lambda m: _alias_fallback_en(m.group(1)),
+            o_clean,
+            flags=re.IGNORECASE,
+        )
+        o_clean = _CAMEL_ALIAS_TOKEN_RE.sub(lambda m: _alias_fallback_en(m.group(0)), o_clean)
+        o_clean = re.sub(r"<[Gg]lobal=[^>]+>", "", o_clean)
+        o_clean = re.sub(r"<[^>]+>", "", o_clean)
+        o_clean = re.sub(r"\s{2,}", " ", o_clean).strip()
+
+        kept_sentences: list[str] = []
+        for sent in re.split(r"(?<=[.!?])\s+", o_clean):
+            s = sent.strip()
+            if not s:
+                continue
+            if any(pat.search(s) for pat in _TURNIN_SENTENCE_PATTERNS):
+                m_clause = re.match(r"^(?:Now that|Once)\s+(.+?),\s+(.+)$", s, flags=re.IGNORECASE)
+                if m_clause:
+                    head = m_clause.group(1).strip().rstrip(".,; ")
+                    if head and not any(pat.search(head) for pat in _TURNIN_SENTENCE_PATTERNS):
+                        head = head[0].upper() + head[1:]
+                        kept_sentences.append(f"{head}.")
+                continue
+            kept_sentences.append(s)
+        o_clean = " ".join(kept_sentences).strip()
+
+    return t_clean, o_clean
+
+
 def ensure_memory_schema(state: dict) -> dict:
     """Guarantees backward-compatible persistent memory dossier fields on any state dict."""
     if not isinstance(state, dict):
@@ -196,6 +273,24 @@ def ensure_memory_schema(state: dict) -> dict:
     out.setdefault("journal", list(DEFAULT_FRESH_JOURNAL_EN))
     if not isinstance(out.get("completed_quests"), list):
         out["completed_quests"] = []
+    else:
+        healed_quests: list[dict] = []
+        for q_item in out["completed_quests"]:
+            if not isinstance(q_item, dict):
+                continue
+            q_copy = dict(q_item)
+            raw_t = str(q_copy.get("title") or "").strip()
+            raw_o = str(q_copy.get("outcome") or "").strip()
+            if raw_t:
+                c_t, c_o = sanitize_completed_quest_entry(raw_t, raw_o)
+                q_copy["title"] = (c_t or raw_t)[:120]
+                if raw_o and not c_o:
+                    st_num = int(q_copy.get("stage") or 0)
+                    q_copy["outcome"] = f"Completed at stage {st_num}" if st_num > 0 else "Completed"
+                else:
+                    q_copy["outcome"] = c_o[:220]
+            healed_quests.append(q_copy)
+        out["completed_quests"] = healed_quests
     if not isinstance(out.get("player_opinion"), str):
         out["player_opinion"] = ""
     if not isinstance(out.get("faction_views"), dict):
@@ -225,11 +320,15 @@ def record_completed_quest(
     if not isinstance(quest_entry, dict):
         return st, False
     q_key = str(quest_entry.get("quest_key") or "").strip()
-    title = str(quest_entry.get("title") or "").strip()
+    raw_title = str(quest_entry.get("title") or "").strip()
+    raw_outcome = str(quest_entry.get("outcome") or "").strip()
+    title, outcome = sanitize_completed_quest_entry(raw_title, raw_outcome)
     if not title:
         return st, False
-    outcome = str(quest_entry.get("outcome") or "").strip()[:220]
     stage = int(quest_entry.get("stage") or 0)
+    if raw_outcome and not outcome:
+        outcome = f"Completed at stage {stage}" if stage > 0 else "Completed"
+    outcome = outcome[:220]
     category = str(quest_entry.get("category") or "Quest").strip()
     location = str(quest_entry.get("location") or "").strip()[:80]
     day = int(quest_entry.get("day") or 0)

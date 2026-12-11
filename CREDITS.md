@@ -1,7 +1,7 @@
 # Credits, Licenses & Open Modding Policy / Créditos, Licencias y Política de Modding Abierto
 
 **Mod Title:** Piper Wright (Publick Occurrences) — All Local Generative AI & Voice Companion Expansion  
-**Version:** `v2.2.0`  
+**Version:** `v2.2.2`  
 **Portal:** [https://videotutoriales.com/](https://videotutoriales.com/)  
 **Repository:** [https://github.com/0utKast/fallout4-piper-ai-companion](https://github.com/0utKast/fallout4-piper-ai-companion)  
 **Nexus Mods:** [https://www.nexusmods.com/fallout4/mods/110997](https://www.nexusmods.com/fallout4/mods/110997)  

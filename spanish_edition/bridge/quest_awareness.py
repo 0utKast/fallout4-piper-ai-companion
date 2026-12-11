@@ -1009,6 +1009,96 @@ def lookup_wiki_notes(
     return result_txt
 
 
+_CAMEL_ALIAS_TOKEN_RE = re.compile(
+    r"\b(?:Hostile)?(?:Workshop|Settlement|Dungeon|Target|My|Quest|Radiant|Boss)"
+    r"(?:Location|Settlement|Workshop|Target|Alias|Boss|NPC)\b"
+)
+_TURNIN_SENTENCE_PATTERNS = (
+    re.compile(
+        r"\b(?:i\s+need\s+to|i\s+should|i\s+must|need\s+to|should|time\s+to|better)\s+"
+        r"(?:let\b.*\bknow|tell\b|report\s+back|return\s+to|talk\s+to|speak\s+(?:to|with)|"
+        r"inform\b|head\s+back\s+to|check\s+in\s+with)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:he|she|they)(?:'ll|\s+will)\s+be\s+(?:excited|glad|happy|pleased)\s+to\s+(?:know|hear)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:tengo\s+que|debo|debería|necesito)\s+"
+        r"(?:avisar|informar|volver\s+a|hablar\s+con|contarle|decírselo|regresar\s+(?:a|con))\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:se\s+alegrará|estará\s+encantad[oa])\s+de\s+saber\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _alias_fallback_es(alias_name: str) -> str:
+    low = (alias_name or "").lower()
+    if "workshop" in low or "settlement" in low:
+        return "el asentamiento"
+    if any(tok in low for tok in ("location", "dungeon", "site", "camp", "area")):
+        return "esa ubicación"
+    return "el objetivo"
+
+
+def sanitize_completed_quest_text(title: str, outcome: str) -> tuple[str, str]:
+    """Limpia etiquetas <Alias=...> sin resolver y recordatorios obsoletos de entrega en misiones completadas."""
+    t_clean = (title or "").strip()
+    if t_clean:
+        t_clean = re.sub(r"\s*:\s*<Alias=[^>]+>", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(r"\s*-\s*<Alias=[^>]+>", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(r"\(\s*<Alias=[^>]+>\s*\)", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(r"<Alias=[^>]+>", "", t_clean, flags=re.IGNORECASE)
+        t_clean = re.sub(
+            r"\s*[:\-]\s*(?:Hostile)?(?:Workshop|Settlement|Dungeon|Target|My|Quest|Radiant|Boss)"
+            r"(?:Location|Settlement|Workshop|Target|Alias|Boss|NPC)\b",
+            "",
+            t_clean,
+        )
+        t_clean = _CAMEL_ALIAS_TOKEN_RE.sub("", t_clean)
+        t_clean = re.sub(r"<[^>]+>", "", t_clean)
+        t_clean = re.sub(r"\s{2,}", " ", t_clean).strip(" :-,\t\r\n")
+
+    o_clean = (outcome or "").strip()
+    if o_clean:
+        o_clean = re.sub(
+            r"<Alias\s*=\s*([A-Za-z0-9_]+)(?:\.[^>]*)?>",
+            lambda m: _alias_fallback_es(m.group(1)),
+            o_clean,
+            flags=re.IGNORECASE,
+        )
+        o_clean = _CAMEL_ALIAS_TOKEN_RE.sub(lambda m: _alias_fallback_es(m.group(0)), o_clean)
+        o_clean = re.sub(r"<[Gg]lobal=[^>]+>", "", o_clean)
+        o_clean = re.sub(r"<[^>]+>", "", o_clean)
+        o_clean = re.sub(r"\s{2,}", " ", o_clean).strip()
+
+        kept_sentences: list[str] = []
+        for sent in re.split(r"(?<=[.!?])\s+", o_clean):
+            s = sent.strip()
+            if not s:
+                continue
+            if any(pat.search(s) for pat in _TURNIN_SENTENCE_PATTERNS):
+                m_clause = re.match(
+                    r"^(?:Now that|Once|Ahora que|Una vez que)\s+(.+?),\s+(.+)$",
+                    s,
+                    flags=re.IGNORECASE,
+                )
+                if m_clause:
+                    head = m_clause.group(1).strip().rstrip(".,; ")
+                    if head and not any(pat.search(head) for pat in _TURNIN_SENTENCE_PATTERNS):
+                        head = head[0].upper() + head[1:]
+                        kept_sentences.append(f"{head}.")
+                continue
+            kept_sentences.append(s)
+        o_clean = " ".join(kept_sentences).strip()
+
+    return t_clean, o_clean
+
+
 def resolve_completed_quest(
     pcode: int,
     raw_fid: int,
@@ -1034,6 +1124,9 @@ def resolve_completed_quest(
             cand = [s for s in stage_nums if s <= int(final_stage)]
             pick_stage = cand[-1] if cand else stage_nums[-1]
             outcome = _clean_engine_tags(stages_dict.get(str(pick_stage), ""), {})
+    title, outcome = sanitize_completed_quest_text(title, outcome)
+    if not title or len(title) < 2:
+        return None
     if not outcome:
         outcome = f"Completada en etapa {int(final_stage)}" if int(final_stage) > 0 else "Completada"
 

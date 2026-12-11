@@ -1939,8 +1939,10 @@ def enrich_papyrus_snapshot(snapshot: dict) -> dict:
         else:
             lighting_desc = f"interior bien iluminado (luz {light_val}/100)"
     else:
-        if light_val < 25:
+        if light_val <= 15:
             lighting_desc = f"oscuridad casi total / sombras densas (luz {light_val}/100)"
+        elif light_val < 30:
+            lighting_desc = f"noche oscura / poca luz (luz {light_val}/100)"
         elif light_val <= 55:
             lighting_desc = f"penumbra / poca luz (luz {light_val}/100)"
         else:
