@@ -426,6 +426,30 @@ def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
     return f"AFINIDAD CON {p_name.upper()}: {aff_desc}\n{story_desc}"
 
 
+def _reframe_pipboy_pov(text: str, player_name: str) -> str:
+    """Reescribe los pronombres en 1.ª persona del Pip-Boy al nombre del jugador."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    p_clean = (player_name or "").strip() or "Azul"
+    s = re.sub(r"\bI['\u2019]ve\b", f"{p_clean} has", s)
+    s = re.sub(r"\bI['\u2019]m\b", f"{p_clean} is", s)
+    s = re.sub(r"\bI['\u2019]ll\b", f"{p_clean} will", s)
+    s = re.sub(r"\bI['\u2019]d\b", f"{p_clean} would", s)
+    s = re.sub(r"\bI\s+have\b", f"{p_clean} has", s)
+    s = re.sub(r"\bI\s+am\b", f"{p_clean} is", s)
+    s = re.sub(r"\bI\s+was\b", f"{p_clean} was", s)
+    s = re.sub(r"\bI\s+(?=[a-z])", f"{p_clean} ", s)
+    s = re.sub(r"\bmy\b", f"{p_clean}'s", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bme\b", p_clean, s)
+    s = re.sub(r"\bHe\s+ayudado\b", f"{p_clean} ayudó", s)
+    s = re.sub(r"\bHe\s+(?=[a-záéíóúüñ]+(?:ado|ido|cho|to|so)\b)", f"{p_clean} ha ", s)
+    s = re.sub(r"\bInstalé\b", f"{p_clean} instaló", s)
+    s = re.sub(r"\bPuse\b", f"{p_clean} puso", s)
+    s = re.sub(r"\bAyudé\b", f"{p_clean} ayudó", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool = False) -> str:
     """Construye un bloque compacto y amigable con la caché KV sobre misiones completadas, notas y opiniones."""
     if not isinstance(state, dict):
@@ -491,27 +515,6 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
     if top_companions:
         blocks.append("OPINIONES EVOLUTIVAS DE PIPER SOBRE COMPAÑEROS: " + " | ".join(top_companions))
 
-    def _reframe_pipboy_pov(text: str) -> str:
-        s = (text or "").strip()
-        if not s:
-            return ""
-        s = re.sub(r"\bI['\u2019]ve\b", f"{p_name} has", s)
-        s = re.sub(r"\bI['\u2019]m\b", f"{p_name} is", s)
-        s = re.sub(r"\bI['\u2019]ll\b", f"{p_name} will", s)
-        s = re.sub(r"\bI['\u2019]d\b", f"{p_name} would", s)
-        s = re.sub(r"\bI\s+have\b", f"{p_name} has", s)
-        s = re.sub(r"\bI\s+am\b", f"{p_name} is", s)
-        s = re.sub(r"\bI\s+was\b", f"{p_name} was", s)
-        s = re.sub(r"\bI\s+(?=[a-z])", f"{p_name} ", s)
-        s = re.sub(r"\bmy\b", f"{p_name}'s", s, flags=re.IGNORECASE)
-        s = re.sub(r"\bme\b", p_name, s)
-        s = re.sub(r"\bHe\s+ayudado\b", f"{p_name} ayudó", s)
-        s = re.sub(r"\bHe\s+(?=[a-záéíóúüñ]+(?:ado|ido|cho|to|so)\b)", f"{p_name} ha ", s)
-        s = re.sub(r"\bInstalé\b", f"{p_name} instaló", s)
-        s = re.sub(r"\bPuse\b", f"{p_name} puso", s)
-        s = re.sub(r"\bAyudé\b", f"{p_name} ayudó", s)
-        return re.sub(r"\s{2,}", " ", s).strip()
-
     completed_raw = [q for q in (state.get("completed_quests") or []) if isinstance(q, dict) and q.get("title")]
     if completed_raw:
         from memory import sanitize_completed_quest_entry
@@ -520,7 +523,7 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
         for idx, q in enumerate(completed_raw):
             c_title, c_out = sanitize_completed_quest_entry(q.get("title") or "", q.get("outcome") or "")
             q_title = _sub_name(c_title or (q.get("title") or ""))[:90]
-            q_out = _reframe_pipboy_pov(_sub_name(c_out))[:155]
+            q_out = _reframe_pipboy_pov(_sub_name(c_out), p_name)[:155]
             q_loc = _sub_name(q.get("location") or "")
             q_blob = f"{q_title} {q_out} {q_loc}".lower()
             hits = sum(1 for w in query_words if w in q_blob)
@@ -1213,18 +1216,23 @@ def user_message(state: dict, snapshot: dict) -> str:
             f"ESTILO: ¡Acabáis de avanzar en vuestra misión activa '{q_title}' (Paso actual: '{q_obj}')! Comenta con naturalidad {addr_hint} el progreso o el siguiente paso en 1-2 frases ágiles (máximo 28 palabras) sin sonar como un menú."
         )
     elif event == "quest_completed":
+        from memory import sanitize_completed_quest_entry
+
         cq_title = snapshot.get("completed_quest_title") or "esa misión"
         cq_out = snapshot.get("completed_quest_outcome") or ""
-        if has_custom_name and cq_out:
-            cq_out = re.sub(r"\b(Azul|Blue)\b", p_name, cq_out)
+        cq_title, cq_out = sanitize_completed_quest_entry(cq_title, cq_out)
+        cq_title = cq_title or "esa misión"
+        if has_custom_name:
+            cq_title = re.sub(r"\b(Azul|Blue)\b", p_name, cq_title)
+            if cq_out:
+                cq_out = re.sub(r"\b(Azul|Blue)\b", p_name, cq_out)
+        cq_out = _reframe_pipboy_pov(cq_out, p_name)
         lines.append(f"MISIÓN_COMPLETADA: {cq_title}")
         if cq_out:
-            lines.append(
-                f"REGISTRO_PIPBOY (NOTA: «I/me/yo» en el diario del Pip-Boy se refiere a {p_name}, NO a Piper): {cq_out}"
-            )
+            lines.append(f"DESENLACE: {cq_out}")
         lines.append(f"SITUACIÓN: {latest_event}")
         lines.append(
-            f"ESTILO: ¡{p_name} y tú ACABÁIS de completar la misión '{cq_title}'! Reacciona con calidez y detalle al haber terminado '{cq_title}' {addr_hint} en 1-2 frases vivas en español (máximo 28 palabras) sin sonar como un menú."
+            f"ESTILO: ¡{p_name} y tú ACABÁIS de completar '{cq_title}'! Reacciona de forma específica mencionando explícitamente a la persona, lugar o logro clave de MISIÓN_COMPLETADA/DESENLACE (NO sueltes una frase genérica vacía como '¡Lo logramos!' o '¡Buen trabajo!') {addr_hint} en 1-2 frases vivas en español (12-28 palabras) sin sonar como un menú."
         )
     elif event == "location_cleared":
         lines.append(f"SITUACIÓN: {latest_event}")

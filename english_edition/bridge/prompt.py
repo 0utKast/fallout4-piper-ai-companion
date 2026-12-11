@@ -439,6 +439,25 @@ def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
     return f"AFFINITY WITH {p_name.upper()}: {aff_desc}\n{story_desc}"
 
 
+def _reframe_pipboy_pov(text: str, player_name: str) -> str:
+    """Rewrites 1st-person Pip-Boy journal pronouns into player_name so Piper never claims player deeds."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    p_clean = (player_name or "").strip() or "Blue"
+    s = re.sub(r"\bI['\u2019]ve\b", f"{p_clean} has", s)
+    s = re.sub(r"\bI['\u2019]m\b", f"{p_clean} is", s)
+    s = re.sub(r"\bI['\u2019]ll\b", f"{p_clean} will", s)
+    s = re.sub(r"\bI['\u2019]d\b", f"{p_clean} would", s)
+    s = re.sub(r"\bI\s+have\b", f"{p_clean} has", s)
+    s = re.sub(r"\bI\s+am\b", f"{p_clean} is", s)
+    s = re.sub(r"\bI\s+was\b", f"{p_clean} was", s)
+    s = re.sub(r"\bI\s+(?=[a-z])", f"{p_clean} ", s)
+    s = re.sub(r"\bmy\b", f"{p_clean}'s", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bme\b", p_clean, s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
 def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool = False) -> str:
     """Builds a compact KV-cache-friendly memory dossier from completed quests, field notes, and evolved opinions."""
     if not isinstance(state, dict):
@@ -504,22 +523,6 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
     if top_companions:
         blocks.append("PIPER'S EVOLVING COMPANION VIEWS: " + " | ".join(top_companions))
 
-    def _reframe_pipboy_pov(text: str) -> str:
-        s = (text or "").strip()
-        if not s:
-            return ""
-        s = re.sub(r"\bI['\u2019]ve\b", f"{p_name} has", s)
-        s = re.sub(r"\bI['\u2019]m\b", f"{p_name} is", s)
-        s = re.sub(r"\bI['\u2019]ll\b", f"{p_name} will", s)
-        s = re.sub(r"\bI['\u2019]d\b", f"{p_name} would", s)
-        s = re.sub(r"\bI\s+have\b", f"{p_name} has", s)
-        s = re.sub(r"\bI\s+am\b", f"{p_name} is", s)
-        s = re.sub(r"\bI\s+was\b", f"{p_name} was", s)
-        s = re.sub(r"\bI\s+(?=[a-z])", f"{p_name} ", s)
-        s = re.sub(r"\bmy\b", f"{p_name}'s", s, flags=re.IGNORECASE)
-        s = re.sub(r"\bme\b", p_name, s)
-        return re.sub(r"\s{2,}", " ", s).strip()
-
     completed_raw = [q for q in (state.get("completed_quests") or []) if isinstance(q, dict) and q.get("title")]
     if completed_raw:
         from memory import sanitize_completed_quest_entry
@@ -528,7 +531,7 @@ def build_persistent_memory_context(state: dict, snapshot: dict, is_chat: bool =
         for idx, q in enumerate(completed_raw):
             c_title, c_out = sanitize_completed_quest_entry(q.get("title") or "", q.get("outcome") or "")
             q_title = _sub_name(c_title or (q.get("title") or ""))[:90]
-            q_out = _reframe_pipboy_pov(_sub_name(c_out))[:155]
+            q_out = _reframe_pipboy_pov(_sub_name(c_out), p_name)[:155]
             q_loc = _sub_name(q.get("location") or "")
             q_blob = f"{q_title} {q_out} {q_loc}".lower()
             hits = sum(1 for w in query_words if w in q_blob)
@@ -1226,18 +1229,23 @@ def user_message(state: dict, snapshot: dict) -> str:
             f"STYLE: We just advanced our active quest '{q_title}' (Current step: '{q_obj}')! Comment naturally to {addr_hint} on our progress or suggest our next move in 1-2 crisp sentences (max 28 words) without sounding like a game menu."
         )
     elif event == "quest_completed":
+        from memory import sanitize_completed_quest_entry
+
         cq_title = snapshot.get("completed_quest_title") or "that job"
         cq_out = snapshot.get("completed_quest_outcome") or ""
-        if has_custom_name and cq_out:
-            cq_out = re.sub(r"\bBlue\b", p_name, cq_out)
+        cq_title, cq_out = sanitize_completed_quest_entry(cq_title, cq_out)
+        cq_title = cq_title or "that job"
+        if has_custom_name:
+            cq_title = re.sub(r"\bBlue\b", p_name, cq_title)
+            if cq_out:
+                cq_out = re.sub(r"\bBlue\b", p_name, cq_out)
+        cq_out = _reframe_pipboy_pov(cq_out, p_name)
         lines.append(f"COMPLETED_QUEST: {cq_title}")
         if cq_out:
-            lines.append(
-                f"PIPBOY_LOG_OUTCOME (NOTE: 'I'/'me' in Pip-Boy logs refers to {p_name}, NOT Piper): {cq_out}"
-            )
+            lines.append(f"OUTCOME: {cq_out}")
         lines.append(f"SITUATION: {latest_event}")
         lines.append(
-            f"STYLE: You and {p_name} JUST finished the quest '{cq_title}'! React warmly and specifically to completing '{cq_title}' with {addr_hint} in 1-2 vivid sentences (max 28 words) without sounding like a game UI."
+            f"STYLE: You and {p_name} JUST finished '{cq_title}'! React specifically to what just happened—explicitly name the key person, place, or breakthrough from COMPLETED_QUEST/OUTCOME (do NOT give a vague 3-word filler like 'We did it!' or 'Good job!') to {addr_hint} in 1-2 vivid sentences (12-28 words) without sounding like a game UI."
         )
     elif event == "location_cleared":
         lines.append(f"SITUATION: {latest_event}")

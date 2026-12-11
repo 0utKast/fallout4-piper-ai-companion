@@ -587,6 +587,8 @@ def _handle_menu_marker(menu_data: dict, voice: LocalVoice | None = None) -> Non
     _menu_state["in_menu"] = is_open
     if is_open:
         _menu_state["opened_mono"] = time.monotonic()
+    if voice is not None and getattr(voice, "lip_driver", None) is not None and hasattr(voice.lip_driver, "notify_menu_state"):
+        voice.lip_driver.notify_menu_state(is_open)
     diag_log.emit("0.MENU_STATE", f"menu={m_name!r} opening={is_open}", event="menu_state")
     if is_open and m_name in (
         "LoadingMenu",
@@ -1678,6 +1680,8 @@ def watch_papyrus_log(hud: SubtitleHUD, voice: LocalVoice) -> None:
                     break
                 time.sleep(0.5)
             base_snap = dict(last_live_snapshot)
+            base_snap.pop("_trace", None)
+            base_snap.pop("_fo4_log_ts", None)
             q_title_s = str(q_entry.get("title") or "Mission").strip()
             q_out_s = str(q_entry.get("outcome") or "").strip()
             ev_txt = f"Completed quest '{q_title_s}': {q_out_s}" if q_out_s else f"Completed quest '{q_title_s}'."

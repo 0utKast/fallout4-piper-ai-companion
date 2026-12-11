@@ -1033,15 +1033,20 @@ class LocalVoice:
                             if (self.lip_driver is not None and hasattr(self.lip_driver, "recent_voice_block_reason"))
                             else ""
                         )
+                        _in_menu_mid = bool(
+                            self.lip_driver is not None
+                            and hasattr(self.lip_driver, "is_in_menu_active")
+                            and self.lip_driver.is_in_menu_active()
+                        )
                         if (
-                            _vb_pre in ("vanilla_talking", "in_menu")
+                            (_vb_pre in ("vanilla_talking", "in_menu") or _in_menu_mid)
                             and self.lip_driver is not None
                             and hasattr(self.lip_driver, "restage_last_fuz_payload")
                             and not self._interrupt_event.is_set()
                             and self._synth_queue.empty()
                         ):
-                            if _vb_pre == "in_menu" and hasattr(self, "_wait_for_menu_exit_for_3d"):
-                                self._wait_for_menu_exit_for_3d(max_wait_s=5.0)
+                            if (_vb_pre == "in_menu" or _in_menu_mid) and hasattr(self, "_wait_for_menu_exit_for_3d"):
+                                self._wait_for_menu_exit_for_3d(max_wait_s=8.0)
                             if not (hasattr(self.lip_driver, "is_in_menu_active") and self.lip_driver.is_in_menu_active()):
                                 _wait_end = time.monotonic() + 0.35
                                 while time.monotonic() < _wait_end:

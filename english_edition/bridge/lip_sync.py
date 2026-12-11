@@ -1251,6 +1251,13 @@ class FalloutLipSyncDriver:
         if isinstance(comp, dict) and "recruited" in comp:
             self._companion_recruited = bool(comp.get("recruited", True))
 
+    def notify_menu_state(self, is_open: bool) -> None:
+        """Updates live menu state immediately when Papyrus emits [PIPER_MENU] open/close."""
+        self._ensure_voice_state_attrs()
+        open_b = bool(is_open)
+        self._last_in_menu = open_b
+        self._last_in_menu_at = time.monotonic() if open_b else 0.0
+
     def is_in_menu_active(self) -> bool:
         """Returns True if an active in-game menu snapshot is currently fresh."""
         self._ensure_voice_state_attrs()
