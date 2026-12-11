@@ -403,7 +403,7 @@ _reflection_abort_ev = threading.Event()
 _last_reflection_mono = 0.0
 _unreflected_quests = 0
 _unreflected_turns = 0
-_spoken_completed_quest_keys: set[str] = set()
+_spoken_completed_quest_keys: dict[str, float] = {}
 
 
 def _send_kobold_abort(kobold_url: str) -> None:
@@ -457,10 +457,10 @@ def _handle_completed_quest_marker(q_data: dict) -> dict | None:
         st, changed = memory.record_completed_quest(load_state(), q_entry, is_baseline=is_baseline)
         if changed:
             save_state(st)
-    if changed:
-        if not is_baseline:
+    if changed or not is_baseline:
+        if changed and not is_baseline:
             _unreflected_quests += 1
-        tag = "baseline" if is_baseline else "completed"
+        tag = "baseline" if is_baseline else ("completed" if changed else "replayed")
         print(f"[QuestDone] ({tag}) Misión registrada '{q_entry['title']}' -> {q_entry['outcome']}", flush=True)
         diag_log.emit(
             "0.QUEST_COMPLETED",
@@ -1650,9 +1650,10 @@ def watch_papyrus_log(hud: SubtitleHUD, voice: LocalVoice) -> None:
 
     def _schedule_quest_completed_reaction(q_entry: dict) -> None:
         q_key_s = str(q_entry.get("quest_key") or q_entry.get("title") or "").strip()
-        if not q_key_s or q_key_s in _spoken_completed_quest_keys:
+        now_q = time.monotonic()
+        if not q_key_s or (now_q - float(_spoken_completed_quest_keys.get(q_key_s, -9999.0))) < 120.0:
             return
-        _spoken_completed_quest_keys.add(q_key_s)
+        _spoken_completed_quest_keys[q_key_s] = now_q
 
         def _delayed_emit() -> None:
             time.sleep(3.5)
