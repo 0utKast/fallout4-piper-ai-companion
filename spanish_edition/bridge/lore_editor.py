@@ -1105,8 +1105,15 @@ def open_lore_editor(parent: tk.Misc | None = None) -> tk.Misc:
         ref_cnt = int(st.get("reflection_count") or 0)
         last_ref = str(st.get("last_reflection_at") or "Nunca")[:19].replace("T", " ")
         c_quests = st.get("completed_quests") or []
+        stage_lbl = str(st.get("relationship_stage") or "Compañera de Escuadrón")
+        flags_lbl = []
+        if st.get("gift_of_gab"):
+            flags_lbl.append("Don de Gentes")
+        if st.get("romantic"):
+            flags_lbl.append("Romance")
+        bond_extra = f" [{', '.join(flags_lbl)}]" if flags_lbl else ""
         mem_meta_var.set(
-            f"Reflexiones: {ref_cnt} | Última revisión: {last_ref} | Misiones: {len(c_quests)} | Compañeros: {len(st.get('companion_views') or {})} | Confianza: {st.get('trust', 60)} | Respeto: {st.get('respect', 55)}"
+            f"Etapa: {stage_lbl}{bond_extra} | Afinidad: {st.get('affinity', 0)}/1000 | Reflexiones: {ref_cnt} | Misiones: {len(c_quests)} | Compañeros: {len(st.get('companion_views') or {})} | Última: {last_ref}"
         )
         mem_player_op_txt.delete("1.0", "end")
         mem_player_op_txt.insert("1.0", st.get("player_opinion") or "")

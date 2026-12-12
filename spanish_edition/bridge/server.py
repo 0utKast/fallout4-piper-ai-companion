@@ -75,6 +75,10 @@ DEFAULT_STATE = {
     "trust": 60,
     "respect": 55,
     "affinity": 0,
+    "gift_of_gab": False,
+    "romantic": False,
+    "lovers_embrace": False,
+    "relationship_stage": "Compañera de Escuadrón / Neutral",
     "story_flags": [],
     "companion_name": "Piper Wright",
     "newspaper": "Publick Occurrences (Diamond City)",
@@ -486,7 +490,7 @@ def _run_reflection_worker(reason: str, force: bool = False) -> dict:
             cur_st = load_state()
         since_stamp = str(cur_st.get("reflected_through") or "")
         recent_turns = memory.turns_after(since_stamp) if since_stamp else memory.turns_after("")
-        if not recent_turns and not (cur_st.get("completed_quests") or []) and not force:
+        if not recent_turns and not (cur_st.get("completed_quests") or []) and _unreflected_quests < 1 and not force:
             return {"ok": False, "skipped": "no_new_material"}
 
         updated_st, reflection_out = memory.reflect_background(
@@ -809,22 +813,61 @@ def _is_stale_combat_event(ev: str, rx_mono: float, snapshot: dict | None = None
 
 
 def _sync_progression_from_snapshot(snapshot: dict) -> None:
-    comp_aff = snapshot.get("companion", {}).get("affinity")
+    global _unreflected_quests
+    comp = snapshot.get("companion") or {}
+    comp_aff = comp.get("affinity")
+    has_gab = "gift_of_gab" in comp
+    has_rom = "romantic" in comp
+    has_lemb = "lovers_embrace" in comp
     s_flags = snapshot.get("story_flags")
-    if comp_aff is not None or s_flags:
+    if comp_aff is not None or has_gab or has_rom or has_lemb or s_flags:
+        new_bond_unlocked: list[str] = []
         with memory._lock:
             st = load_state()
             changed = False
             if comp_aff is not None and int(comp_aff) != st.get("affinity"):
                 st["affinity"] = int(comp_aff)
                 changed = True
+            if has_gab:
+                gab_val = bool(comp.get("gift_of_gab"))
+                if gab_val and not bool(st.get("gift_of_gab")):
+                    new_bond_unlocked.append("Don de Gentes (Gift of Gab)")
+                if gab_val != bool(st.get("gift_of_gab")):
+                    st["gift_of_gab"] = gab_val
+                    changed = True
+            if has_rom:
+                rom_val = bool(comp.get("romantic"))
+                if rom_val and not bool(st.get("romantic")):
+                    new_bond_unlocked.append("Romance Activo")
+                if rom_val != bool(st.get("romantic")):
+                    st["romantic"] = rom_val
+                    changed = True
+            if has_lemb:
+                lemb_val = bool(comp.get("lovers_embrace"))
+                if lemb_val != bool(st.get("lovers_embrace")):
+                    st["lovers_embrace"] = lemb_val
+                    changed = True
             if isinstance(s_flags, list):
                 merged = list(dict.fromkeys((st.get("story_flags") or []) + s_flags))
                 if merged != st.get("story_flags"):
                     st["story_flags"] = merged
                     changed = True
+            new_stage = memory.compute_relationship_stage(
+                st.get("affinity", 0),
+                bool(st.get("gift_of_gab", False)),
+                bool(st.get("romantic", False)),
+            )
+            if new_stage != st.get("relationship_stage"):
+                st["relationship_stage"] = new_stage
+                changed = True
             if changed:
                 save_state(st)
+        if new_bond_unlocked:
+            _unreflected_quests += 1
+            print(
+                f"[HitoRelación] Hito orgánico detectado: {', '.join(new_bond_unlocked)} -> reflexión automática en cola.",
+                flush=True,
+            )
 
 
 def process_snapshot(
@@ -1686,6 +1729,7 @@ def watch_papyrus_log(hud: SubtitleHUD, voice: LocalVoice) -> None:
                 "ev_src": "quest_completed",
                 "completed_quest_title": q_title_s,
                 "completed_quest_outcome": q_out_s,
+                "completed_quest_category": str(q_entry.get("category") or "").strip(),
                 "recent_events": [ev_txt],
                 "_rx_mono": time.monotonic(),
             }

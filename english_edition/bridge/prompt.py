@@ -378,8 +378,12 @@ def build_compact_bond_context(snapshot: dict, state: dict) -> str:
     comp = snapshot.get("companion") or {}
     raw_aff = comp.get("affinity", state.get("affinity", 0.0))
     affinity = float(0.0 if raw_aff is None else raw_aff)
-    if affinity >= 1000:
-        tier = "Closest confidant and partner"
+    romantic = bool(comp.get("romantic", state.get("romantic", False)))
+    gift_of_gab = bool(comp.get("gift_of_gab", state.get("gift_of_gab", False)))
+    if romantic:
+        tier = "Devoted romantic partner & lover"
+    elif gift_of_gab or affinity >= 1000:
+        tier = "Closest confidant and partner (Gift of Gab)"
     elif affinity >= 750:
         tier = "Deeply trusted partner"
     elif affinity >= 250:
@@ -398,11 +402,25 @@ def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
     comp = snapshot.get("companion") or {}
     raw_aff = comp.get("affinity", state.get("affinity", 0.0))
     affinity = float(0.0 if raw_aff is None else raw_aff)
+    romantic = bool(comp.get("romantic", state.get("romantic", False)))
+    gift_of_gab = bool(comp.get("gift_of_gab", state.get("gift_of_gab", False)))
+    lovers_embrace = bool(comp.get("lovers_embrace", state.get("lovers_embrace", False)))
     story_flags = snapshot.get("story_flags") or state.get("story_flags") or []
     reporter = is_reporter_persona()
 
-    if affinity >= 1000:
-        aff_desc = f"Max Affinity ({int(affinity)}/1000 — Deepest Trust): {p_name} is your closest confidant and partner; you trust {p_name} completely with your heart, your past, and your sister Nat."
+    if romantic:
+        gab_note = " & Gift of Gab perk earned" if gift_of_gab else ""
+        emb_note = " You recently woke up together (Lover's Embrace)." if lovers_embrace else ""
+        aff_desc = (
+            f"Romantic Partner / Lover ({int(affinity)}/1000{gab_note} — Emotional & Physical Bond): "
+            f"{p_name} is the person you truly love and share your heart and nights with—speak with genuine warmth, "
+            f"tenderness, playful teasing, and deep emotional & physical intimacy.{emb_note}"
+        )
+    elif gift_of_gab or affinity >= 1000:
+        aff_desc = (
+            f"Max Affinity / Gift of Gab ({int(affinity)}/1000 — Idolized Confidant): "
+            f"{p_name} has earned your complete trust and Gift of Gab admiration; you trust {p_name} utterly with your heart, your past, and your sister Nat."
+        )
     elif affinity >= 750:
         aff_desc = f"High Affinity ({int(affinity)}/1000 — Deep Trust): You have opened up to {p_name} about your father's murder by Captain Mayburn and your fears that Nat is copying your reckless habits."
     elif affinity >= 250:
@@ -437,6 +455,42 @@ def build_story_and_affinity_context(snapshot: dict, state: dict) -> str:
                 "Do NOT spoil late-game twists that haven't happened yet."
             )
     return f"AFFINITY WITH {p_name.upper()}: {aff_desc}\n{story_desc}"
+
+
+def _match_relevant_faction_view(
+    state: dict,
+    category: str = "",
+    title: str = "",
+    outcome: str = "",
+) -> tuple[str, str]:
+    """Correlates a quest's faction/topic against Piper's evolved faction_views in memory."""
+    fviews = state.get("faction_views") if isinstance(state, dict) else None
+    if not isinstance(fviews, dict) or not fviews:
+        return "", ""
+    hay = f"{category} {title} {outcome}".lower()
+    aliases = (
+        (("minutemen", "preston", "garvey", "castle", "settlement", "sanctuary", "beacon"), ("minutemen",)),
+        (("brotherhood", "bos", "danse", "prydwen", "maxson", "cambridge police", "scribe", "hermandad"), ("brotherhood", "bos", "hermandad")),
+        (("railroad", "freedom trail", "desdemona", "tinker tom", "deacon", "glory", "ferrocarril"), ("railroad", "ferrocarril")),
+        (("institute", "synth", "kellogg", "virgil", "courser", "cit", "instituto"), ("institute", "instituto")),
+        (("diamond city", "mcdonough", "valentine", "publick occurrences"), ("diamond city",)),
+        (("goodneighbor", "hancock", "memory den", "bobbi"), ("goodneighbor",)),
+        (("raider", "corvega", "nuka-world", "saqueador"), ("raider", "saqueador")),
+        (("gunner", "artillero"), ("gunner", "artillero")),
+    )
+    for h_toks, k_toks in aliases:
+        if any(ht in hay for ht in h_toks):
+            for fk, fv in fviews.items():
+                fk_l = str(fk or "").strip().lower()
+                fv_s = str(fv or "").strip()
+                if fk_l and fv_s and any(kt in fk_l for kt in k_toks):
+                    return str(fk).strip(), fv_s
+    for fk, fv in fviews.items():
+        fk_s = str(fk or "").strip()
+        fv_s = str(fv or "").strip()
+        if fk_s and fv_s and len(fk_s) >= 4 and fk_s.lower() in hay:
+            return fk_s, fv_s
+    return "", ""
 
 
 def _reframe_pipboy_pov(text: str, player_name: str) -> str:
@@ -1093,9 +1147,18 @@ def user_message(state: dict, snapshot: dict) -> str:
         hrs = player.get("sleep_hours") or 6
         lines.append(f"HOURS_SLEPT: {hrs}")
         lines.append(f"SITUATION: {latest_event}")
-        lines.append(
-            f"STYLE: {p_name} just woke up after sleeping for {hrs} hour(s)! Greet {addr_hint} warmly as they wake up and ask if they're ready to head back out in 1-2 short sentences (max 26 words)."
-        )
+        comp_slp = snapshot.get("companion") or {}
+        rom_slp = bool(comp_slp.get("romantic", state.get("romantic", False)))
+        lemb_slp = bool(comp_slp.get("lovers_embrace", state.get("lovers_embrace", False)))
+        if rom_slp:
+            lines.append(
+                f"STYLE: You and {p_name} are romantic partners and just woke up together after {hrs} hour(s){' (Lovers Embrace)' if lemb_slp else ''}! "
+                f"Greet {addr_hint} with intimate warmth, lingering affection, and playful morning closeness in 1-2 short sentences (max 26 words)."
+            )
+        else:
+            lines.append(
+                f"STYLE: {p_name} just woke up after sleeping for {hrs} hour(s)! Greet {addr_hint} warmly as they wake up and ask if they're ready to head back out in 1-2 short sentences (max 26 words)."
+            )
     elif event == "player_wait":
         hrs = player.get("sleep_hours") or 3
         lines.append(f"HOURS_WAITED: {hrs}")
@@ -1223,16 +1286,22 @@ def user_message(state: dict, snapshot: dict) -> str:
     elif event == "quest_progress":
         pq = snapshot.get("primary_quest") or {}
         q_title = pq.get("title", "our mission")
+        q_cat = pq.get("category", "")
         q_obj = (pq.get("current_objectives") or [""])[0]
+        rf_key, rf_view = _match_relevant_faction_view(state, q_cat, q_title, q_obj)
+        if rf_key and rf_view:
+            lines.append(f"RELEVANT_FACTION_STANCE ({rf_key}): {rf_view}")
         lines.append(f"SITUATION: {latest_event}")
+        stance_hint = f" Let your current view of {rf_key} color your reaction naturally!" if rf_key else ""
         lines.append(
-            f"STYLE: We just advanced our active quest '{q_title}' (Current step: '{q_obj}')! Comment naturally to {addr_hint} on our progress or suggest our next move in 1-2 crisp sentences (max 28 words) without sounding like a game menu."
+            f"STYLE: We just advanced our active quest '{q_title}' (Current step: '{q_obj}')! Comment naturally to {addr_hint} on our progress or suggest our next move in 1-2 crisp sentences (max 28 words) without sounding like a game menu.{stance_hint}"
         )
     elif event == "quest_completed":
         from memory import sanitize_completed_quest_entry
 
         cq_title = snapshot.get("completed_quest_title") or "that job"
         cq_out = snapshot.get("completed_quest_outcome") or ""
+        cq_cat = snapshot.get("completed_quest_category") or ""
         cq_title, cq_out = sanitize_completed_quest_entry(cq_title, cq_out)
         cq_title = cq_title or "that job"
         if has_custom_name:
@@ -1243,10 +1312,31 @@ def user_message(state: dict, snapshot: dict) -> str:
         lines.append(f"COMPLETED_QUEST: {cq_title}")
         if cq_out:
             lines.append(f"OUTCOME: {cq_out}")
+        rf_key, rf_view = _match_relevant_faction_view(state, cq_cat, cq_title, cq_out)
+        if rf_key and rf_view:
+            lines.append(f"RELEVANT_FACTION_STANCE ({rf_key}): {rf_view}")
         lines.append(f"SITUATION: {latest_event}")
+        stance_hint = f" Reflect how you currently feel about {rf_key} if relevant!" if rf_key else ""
         lines.append(
-            f"STYLE: You and {p_name} JUST finished '{cq_title}'! React specifically to what just happened—explicitly name the key person, place, or breakthrough from COMPLETED_QUEST/OUTCOME (do NOT give a vague 3-word filler like 'We did it!' or 'Good job!') to {addr_hint} in 1-2 vivid sentences (12-28 words) without sounding like a game UI."
+            f"STYLE: You and {p_name} JUST finished '{cq_title}'! React specifically to what just happened—explicitly name the key person, place, or breakthrough from COMPLETED_QUEST/OUTCOME (do NOT give a vague 3-word filler like 'We did it!' or 'Good job!') AND keep your tone true to your current opinion & bond with {addr_hint} in 1-2 vivid sentences (12-28 words) without sounding like a game UI.{stance_hint}"
         )
+    elif event == "affinity_max_perk":
+        comp_m = snapshot.get("companion") or {}
+        rom_m = bool(comp_m.get("romantic", state.get("romantic", False)))
+        gab_m = bool(comp_m.get("gift_of_gab", state.get("gift_of_gab", False)))
+        lines.append(f"SITUATION: {latest_event}")
+        if rom_m:
+            lines.append(
+                f"STYLE: Your bond with {p_name} has grown into true mutual love (Romanced)! Express deep affection and devotion to {addr_hint} from the heart in 1-2 intimate, unguarded sentences (max 28 words)."
+            )
+        elif gab_m:
+            lines.append(
+                f"STYLE: {p_name} just earned your deepest trust (Gift of Gab)! Tell {addr_hint} warmly that they are your closest confidant and partner in 1-2 genuine sentences (max 28 words)."
+            )
+        else:
+            lines.append(
+                f"STYLE: Share a heartfelt moment of deep trust with {addr_hint} in 1-2 genuine sentences (max 26 words)."
+            )
     elif event == "location_cleared":
         lines.append(f"SITUATION: {latest_event}")
         lines.append(
@@ -1312,6 +1402,17 @@ def user_message(state: dict, snapshot: dict) -> str:
                 lines.append(f"PIPER'S MEMORY: {mem_txt}")
         lines.append(f"SITUATION: {latest_event}")
         lines.append(f"STYLE: {style_instr} (1-2 short sentences in English, max 26 words).")
+
+    if not is_combat_ev:
+        comp_t = snapshot.get("companion") or {}
+        rom_t = bool(comp_t.get("romantic", state.get("romantic", False)))
+        gab_t = bool(comp_t.get("gift_of_gab", state.get("gift_of_gab", False)))
+        op_t = (state.get("player_opinion") or "").strip()
+        if op_t or rom_t or gab_t:
+            stage_t = "Romantic Partner / Lover" if rom_t else ("Closest Confidant (Gift of Gab)" if gab_t else "current bond")
+            lines.append(
+                f"VOICE_TONE_ANCHOR: Your emotional attitude toward {p_name} MUST stay true to your {stage_t} bond and PIPER'S FORMED OPINION above."
+            )
 
     recent = (snapshot.get("recent_lines") or [])[-8:]
     if recent:

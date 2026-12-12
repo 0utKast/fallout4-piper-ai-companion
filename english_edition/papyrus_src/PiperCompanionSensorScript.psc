@@ -8,6 +8,9 @@ Potion Property CmdSummonItem Auto
 Actor PiperCachedRef = None
 Faction CurrentCompFaction = None
 ActorValue AffinityAV = None
+ActorValue IsRomanticAV = None
+Perk PiperPerkCached = None
+Spell LoversEmbraceSpellCached = None
 ActorValue RadsAV = None
 ActorValue ActionPointsAV = None
 Keyword NpcKeywordCached = None
@@ -277,7 +280,13 @@ int iCachedBobbyPins = 0
 int iCachedLocsDisc = 0
 int iCachedQuestsDone = 0
 int iCachedWorkshops = 0
-int iCachedPiperAffinity = 500
+int iCachedPiperAffinity = 0
+bool bCachedPiperRomantic = false
+bool bCachedGiftOfGab = false
+bool bCachedLoversEmbrace = false
+bool bLastGiftOfGab = false
+bool bLastRomantic = false
+bool bBondFlagsSeeded = false
 bool bOurSayStarted = false
 int iOurSaySeq = 0
 string sLastEvSrc = ""
@@ -2449,18 +2458,54 @@ EndFunction
 
 int Function GetPiperAffinity(Actor akPiper)
     if akPiper == None
-        return 500
+        return 0
     endif
     if AffinityAV == None
         AffinityAV = Game.GetFormFromFile(0x000A1B80, "Fallout4.esm") as ActorValue
     endif
     if AffinityAV != None
-        float fVal = akPiper.GetValue(AffinityAV)
-        if fVal > 0.0 || fVal < 0.0
-            return fVal as int
-        endif
+        return akPiper.GetValue(AffinityAV) as int
     endif
-    return 500
+    return 0
+EndFunction
+
+bool Function GetPiperIsRomantic(Actor akPiper)
+    if akPiper == None
+        return false
+    endif
+    if IsRomanticAV == None
+        IsRomanticAV = Game.GetFormFromFile(0x00148DF6, "Fallout4.esm") as ActorValue
+    endif
+    if IsRomanticAV != None
+        return akPiper.GetValue(IsRomanticAV) >= 1.0
+    endif
+    return false
+EndFunction
+
+bool Function GetPlayerHasGiftOfGab(Actor akPlayer)
+    if akPlayer == None
+        return false
+    endif
+    if PiperPerkCached == None
+        PiperPerkCached = Game.GetFormFromFile(0x00178D54, "Fallout4.esm") as Perk
+    endif
+    if PiperPerkCached != None
+        return akPlayer.HasPerk(PiperPerkCached)
+    endif
+    return false
+EndFunction
+
+bool Function GetPlayerHasLoversEmbrace(Actor akPlayer)
+    if akPlayer == None
+        return false
+    endif
+    if LoversEmbraceSpellCached == None
+        LoversEmbraceSpellCached = Game.GetFormFromFile(0x000F3C1D, "Fallout4.esm") as Spell
+    endif
+    if LoversEmbraceSpellCached != None
+        return akPlayer.HasSpell(LoversEmbraceSpellCached)
+    endif
+    return false
 EndFunction
 
 int Function GetPlayerRads(Actor akPlayer)
@@ -4156,6 +4201,23 @@ Event OnTimer(int aiTimerID)
                     else
                         fLastAffinityVal = fCurAff
                     endif
+                    bool bCurGab = GetPlayerHasGiftOfGab(kPlayer)
+                    bool bCurRom = GetPiperIsRomantic(kPiper)
+                    if !bBondFlagsSeeded
+                        bLastGiftOfGab = bCurGab
+                        bLastRomantic = bCurRom
+                        bBondFlagsSeeded = true
+                    elseif (bCurGab && !bLastGiftOfGab) || (bCurRom && !bLastRomantic)
+                        bLastGiftOfGab = bCurGab
+                        bLastRomantic = bCurRom
+                        bCachedGiftOfGab = bCurGab
+                        bCachedPiperRomantic = bCurRom
+                        if !bVanillaBusy
+                            sLastEvSrc = "bond_milestone"
+                            fLastEvDetectRT = Utility.GetCurrentRealTime()
+                            EmitSnapshot("affinity_max_perk")
+                        endif
+                    endif
                 endif
 
                 bool bNowBleed = kPiper.IsBleedingOut()
@@ -4991,6 +5053,9 @@ Function EmitSnapshot(string asEventName, bool abForceFast = false)
     if !bFastSnap
         iAffinity = GetPiperAffinity(kPiper)
         iCachedPiperAffinity = iAffinity
+        bCachedPiperRomantic = GetPiperIsRomantic(kPiper)
+        bCachedGiftOfGab = GetPlayerHasGiftOfGab(kPlayer)
+        bCachedLoversEmbrace = GetPlayerHasLoversEmbrace(kPlayer)
     endif
     string sStance = "following"
     if !bRecruited
@@ -5404,7 +5469,7 @@ Function EmitSnapshot(string asEventName, bool abForceFast = false)
         iBatchOut = 1
     endif
     string sPlayerJson = "{\"hp\":" + iPlayerHP + ",\"ap\":" + iPlayerAP + ",\"level\":" + iPlayerLevel + ",\"rads\":" + iPlayerRads + ",\"caps\":" + iPlayerCaps + ",\"stimpaks\":" + iStimpaks + ",\"radaway\":" + iRadAway + ",\"bobby_pins\":" + iBobbyPins + ",\"in_combat\":" + BoolToJson(bPlayerCombat) + ",\"weap_drawn\":" + BoolToJson(bPWeapDrawn) + ",\"iron_sights\":" + BoolToJson(bPIronSights) + ",\"sneaking\":" + BoolToJson(bPlayerSneak) + ",\"sprinting\":" + BoolToJson(bPSprinting) + ",\"sitting\":" + BoolToJson(bPSitting) + ",\"in_power_armor\":" + BoolToJson(bPlayerPA) + ",\"overencumbered\":" + BoolToJson(bPlayerEncumb) + ",\"trespassing\":" + BoolToJson(bPlayerTresp) + ",\"talking_to_fid\":" + iTalkingToFID + ",\"locs_disc\":" + iLocsDisc + ",\"quests_done\":" + iQuestsDone + ",\"workshops\":" + iWorkshops + ",\"weapon_fid\":" + iWeapFID + ",\"gear_fid\":" + iLastPlayerGearFID + ",\"gear_kind\":\"" + sLastPlayerGearKind + "\",\"pickup_fid\":" + iLastPlayerPickupFID + ",\"pickup_kind\":\"" + sLastPlayerPickupKind + "\",\"pickup_count\":" + iLastPlayerPickupCount + ",\"pickup_val\":" + iLastPlayerPickupVal + ",\"pickup_batch_total\":" + iBatchOut + ",\"dropped_fid\":" + iLastDroppedItemFID + ",\"furn_fid\":" + iLastFurnitureFID + ",\"sleep_hours\":" + iLastSleepWaitHours + "}"
-    string sCompJson = "{\"hp\":" + iPiperHP + ",\"in_combat\":" + BoolToJson(bPiperCombat) + ",\"bleedout\":" + BoolToJson(bPiperBleed) + ",\"weap_drawn\":" + BoolToJson(bPiperWeapDrawn) + ",\"sneaking\":" + BoolToJson(bPiperSneak) + ",\"in_power_armor\":" + BoolToJson(bPiperPA) + ",\"sitting\":" + BoolToJson(bPiperSit) + ",\"distance_m\":" + iPiperDistM + ",\"recruited\":" + BoolToJson(bRecruited) + ",\"affinity\":" + iAffinity + ",\"weapon_fid\":" + iPiperWeapFID + ",\"given_fid\":" + iLastGivenItemFID + ",\"given_kind\":\"" + sLastGivenItemKind + "\",\"stance\":\"" + sStance + "\"}"
+    string sCompJson = "{\"hp\":" + iPiperHP + ",\"in_combat\":" + BoolToJson(bPiperCombat) + ",\"bleedout\":" + BoolToJson(bPiperBleed) + ",\"weap_drawn\":" + BoolToJson(bPiperWeapDrawn) + ",\"sneaking\":" + BoolToJson(bPiperSneak) + ",\"in_power_armor\":" + BoolToJson(bPiperPA) + ",\"sitting\":" + BoolToJson(bPiperSit) + ",\"distance_m\":" + iPiperDistM + ",\"recruited\":" + BoolToJson(bRecruited) + ",\"affinity\":" + iAffinity + ",\"romantic\":" + BoolToJson(bCachedPiperRomantic) + ",\"gift_of_gab\":" + BoolToJson(bCachedGiftOfGab) + ",\"lovers_embrace\":" + BoolToJson(bCachedLoversEmbrace) + ",\"weapon_fid\":" + iPiperWeapFID + ",\"given_fid\":" + iLastGivenItemFID + ",\"given_kind\":\"" + sLastGivenItemKind + "\",\"stance\":\"" + sStance + "\"}"
     string sCombatMeta = "\"killer_role\":\"" + sLastKillerRole + "\",\"killer_fid\":" + iLastKillerFID + ",\"killed_fid\":" + iLastKilledEnemyFID + ",\"killed_race_fid\":" + iLastKilledEnemyRaceFID + ",\"killed_faction\":\"" + sLastKilledEnemyFaction + "\",\"killed_pa\":" + BoolToJson(bLastKilledEnemyPA) + ",\"killed_weap_fid\":" + iLastKilledEnemyWeapFID + ",\"ally_fid\":" + iLastAllyEventFID + ",\"ally_race_fid\":" + iLastAllyEventRaceFID + ",\"healer_role\":\"" + sLastHealerRole + "\",\"healer_fid\":" + iLastHealerFID + ",\"heal_target_role\":\"" + sLastHealTargetRole + "\""
 
     if asEventName == "companion_item_given"

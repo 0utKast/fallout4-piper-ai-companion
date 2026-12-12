@@ -261,6 +261,31 @@ def sanitize_completed_quest_entry(title: str, outcome: str) -> tuple[str, str]:
     return t_clean, o_clean
 
 
+def compute_relationship_stage(
+    affinity: float | int,
+    gift_of_gab: bool = False,
+    romantic: bool = False,
+) -> str:
+    """Computes Piper's organic relationship milestone from live Fallout 4 affinity, Gift of Gab perk, and romance."""
+    try:
+        aff_val = float(0.0 if affinity is None else affinity)
+    except Exception:
+        aff_val = 0.0
+    if romantic:
+        return "Romantic Partner / Lover (Emotional & Physical Bond)"
+    if aff_val <= -750:
+        return "Hostile / Estranged"
+    if aff_val <= -250:
+        return "Distrustful / Strained"
+    if aff_val < 250:
+        return "Squadmate / Neutral Observer"
+    if aff_val < 750:
+        return "Friend / Trusted Partner"
+    if gift_of_gab or aff_val >= 1000:
+        return "Idolized Best Friend / Closest Confidant (Gift of Gab)"
+    return "Close Confidant"
+
+
 def ensure_memory_schema(state: dict) -> dict:
     """Guarantees backward-compatible persistent memory dossier fields on any state dict."""
     if not isinstance(state, dict):
@@ -269,6 +294,14 @@ def ensure_memory_schema(state: dict) -> dict:
     out.setdefault("trust", 60)
     out.setdefault("respect", 55)
     out.setdefault("affinity", 0)
+    out["gift_of_gab"] = bool(out.get("gift_of_gab", False))
+    out["romantic"] = bool(out.get("romantic", False))
+    out["lovers_embrace"] = bool(out.get("lovers_embrace", False))
+    out["relationship_stage"] = compute_relationship_stage(
+        out.get("affinity", 0),
+        out["gift_of_gab"],
+        out["romantic"],
+    )
     out.setdefault("story_flags", [])
     out.setdefault("journal", list(DEFAULT_FRESH_JOURNAL_EN))
     if not isinstance(out.get("completed_quests"), list):
@@ -649,6 +682,15 @@ def reflect_background(
     existing_dossier = {
         "player_name": p_name,
         "affinity": st.get("affinity", 0),
+        "gift_of_gab": bool(st.get("gift_of_gab", False)),
+        "romantic": bool(st.get("romantic", False)),
+        "lovers_embrace": bool(st.get("lovers_embrace", False)),
+        "relationship_stage": st.get("relationship_stage")
+        or compute_relationship_stage(
+            st.get("affinity", 0),
+            bool(st.get("gift_of_gab", False)),
+            bool(st.get("romantic", False)),
+        ),
         "story_flags": st.get("story_flags") or [],
         "trust": st.get("trust", 60),
         "respect": st.get("respect", 55),
@@ -804,6 +846,8 @@ def clear_episodic_memory(preserve_progression: bool = True) -> dict:
     with _lock:
         saved_affinity = 0
         saved_flags: list[str] = []
+        saved_gab = False
+        saved_rom = False
         if preserve_progression:
             for sp in state_paths:
                 if sp.is_file():
@@ -811,6 +855,8 @@ def clear_episodic_memory(preserve_progression: bool = True) -> dict:
                         existing = json.loads(sp.read_text(encoding="utf-8"))
                         saved_affinity = int(existing.get("affinity", 0))
                         saved_flags = list(existing.get("story_flags") or [])
+                        saved_gab = bool(existing.get("gift_of_gab", False))
+                        saved_rom = bool(existing.get("romantic", False))
                         break
                     except Exception:
                         continue
@@ -819,6 +865,10 @@ def clear_episodic_memory(preserve_progression: bool = True) -> dict:
             "trust": 60,
             "respect": 55,
             "affinity": saved_affinity,
+            "gift_of_gab": saved_gab,
+            "romantic": saved_rom,
+            "lovers_embrace": False,
+            "relationship_stage": compute_relationship_stage(saved_affinity, saved_gab, saved_rom),
             "story_flags": saved_flags,
             "companion_name": "Piper Wright",
             "newspaper": "Publick Occurrences (Diamond City)",
