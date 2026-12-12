@@ -1382,7 +1382,7 @@ Function RegisterDynamicQuestFromActor(Actor akAct)
     int iSlot = 0
     while iSlot < DynamicModQuests.Length
         Quest kExisting = DynamicModQuests[iSlot]
-        if kExisting == None || !kExisting.IsRunning() || kExisting.IsCompleted()
+        if kExisting == None || (!kExisting.IsRunning() && !kExisting.IsCompleted()) || (kExisting.IsCompleted() && IsCompletedQuestReported(kExisting.GetFormID()))
             DynamicModQuests[iSlot] = kQ
             return
         endif
@@ -1628,6 +1628,24 @@ Function SeedCompletedQuestsBaseline(Actor akPlayer)
 
     iLastQuestsCompletedStat = Game.QueryStat("Quests Completed")
     bCompletedBaselineReady = true
+EndFunction
+
+bool Function HasPendingCompletedQuestFast()
+    int iQCFast = Game.QueryStat("Quests Completed")
+    if iLastQuestsCompletedStat >= 0 && iQCFast > iLastQuestsCompletedStat
+        return true
+    endif
+    if ObservedRunningQuests != None
+        int iFO = 0
+        while iFO < ObservedRunningQuests.Length
+            Quest kFO = ObservedRunningQuests[iFO]
+            if kFO != None && kFO.IsCompleted()
+                return true
+            endif
+            iFO += 1
+        endWhile
+    endif
+    return false
 EndFunction
 
 Function CheckNewlyCompletedQuests(Actor akPlayer)
@@ -2708,6 +2726,14 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
     Actor kPiperLG = GetPiperActor()
     if kPlayerLG != None && kPiperLG != None
         RegisterAllGameplayEvents(kPlayerLG, kPiperLG)
+    endif
+    if kPlayerLG != None
+        if !bCompletedBaselineReady
+            SeedCompletedQuestsBaseline(kPlayerLG)
+        else
+            iLastQuestsCompletedStat = Game.QueryStat("Quests Completed")
+        endif
+        iQuestPollTick = 7
     endif
     StartTimer(2.5, iTimerLoop)
 EndEvent
@@ -3841,11 +3867,24 @@ Event OnTimer(int aiTimerID)
                 CooperativeLipPoll(kPlayer, kPiper)
                 CheckPartyCompanionsHealthAndHealing(kPlayer, kPiper, bVanillaBusy)
 
-                if !bNowCombat && !Utility.IsInMenuMode() && !bSpeechBusy
-                    iQuestPollTick += 1
-                    if iQuestPollTick >= 8 || sCachedQuestsJson == ""
-                        iQuestPollTick = 0
-                        PollQuestProgression(kPlayer, kPiper, bVanillaBusy)
+                if !bNowCombat && !Utility.IsInMenuMode()
+                    if bVanillaBusy
+                        Actor kDlgTgt = kPlayer.GetDialogueTarget()
+                        if kDlgTgt != None && kDlgTgt != kPiper
+                            RegisterDynamicQuestFromActor(kDlgTgt)
+                        endif
+                    endif
+                    if !bCompletedBaselineReady
+                        SeedCompletedQuestsBaseline(kPlayer)
+                    elseif HasPendingCompletedQuestFast()
+                        CheckNewlyCompletedQuests(kPlayer)
+                    endif
+                    if !bSpeechBusy
+                        iQuestPollTick += 1
+                        if iQuestPollTick >= 8 || sCachedQuestsJson == ""
+                            iQuestPollTick = 0
+                            PollQuestProgression(kPlayer, kPiper, bVanillaBusy)
+                        endif
                     endif
                 endif
                 CooperativeLipPoll(kPlayer, kPiper)
