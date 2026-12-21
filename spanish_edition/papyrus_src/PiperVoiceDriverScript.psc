@@ -7,8 +7,43 @@ Topic LipLongCached = None
 Topic LipAltCached = None
 Topic LipStopCached = None
 
+Topic DirectWarmCached = None
+Topic DirectSarcasticCached = None
+Topic DirectAngryCached = None
+Topic DirectConcernedCached = None
+Topic DirectExprOnlyCached = None
+
+ActorValue IsRomanticAV = None
+
+Keyword FaceHappyKw = None
+Keyword FaceFlirtingKw = None
+Keyword FaceSarcasticKw = None
+Keyword FaceAngryKw = None
+Keyword FaceConcernedKw = None
+Keyword FacePiperKw = None
+
+Keyword BodyFriendlyKw = None
+Keyword BodyConfidentKw = None
+Keyword BodyIrritatedKw = None
+Keyword BodyNervousKw = None
+
+Idle IdleYes = None
+Idle IdleShrug = None
+Idle IdlePointing = None
+Idle IdleNo = None
+Idle IdleThinking = None
+
 int iTimerVoice = 1
 int iLipSlotIndex = 0
+int iPollStep = 0
+int iLastAckSlot = 0
+int iLastCue = 0
+bool bLastUseCam = false
+int iGestureParity = 0
+bool bCinematicSessionActive = false
+bool bCinematicCamActive = false
+float fCinematicStartRT = -999.0
+
 bool bWasAISpeaking = false
 bool bOurSayStarted = false
 bool bSayAckLogged = false
@@ -33,6 +68,57 @@ Actor Function GetPiperActor()
         PiperCachedRef = Game.GetFormFromFile(0x00002F1F, "Fallout4.esm") as Actor
     endif
     return PiperCachedRef
+EndFunction
+
+Function EnsureCinematicForms()
+    if IsRomanticAV == None
+        IsRomanticAV = Game.GetFormFromFile(0x00148DF6, "Fallout4.esm") as ActorValue
+    endif
+    if FaceHappyKw == None
+        FaceHappyKw = Game.GetFormFromFile(0x000FA847, "Fallout4.esm") as Keyword
+    endif
+    if FaceFlirtingKw == None
+        FaceFlirtingKw = Game.GetFormFromFile(0x00112004, "Fallout4.esm") as Keyword
+    endif
+    if FaceSarcasticKw == None
+        FaceSarcasticKw = Game.GetFormFromFile(0x000FA84E, "Fallout4.esm") as Keyword
+    endif
+    if FaceAngryKw == None
+        FaceAngryKw = Game.GetFormFromFile(0x000FA84A, "Fallout4.esm") as Keyword
+    endif
+    if FaceConcernedKw == None
+        FaceConcernedKw = Game.GetFormFromFile(0x000FA84C, "Fallout4.esm") as Keyword
+    endif
+    if FacePiperKw == None
+        FacePiperKw = Game.GetFormFromFile(0x00198BC6, "Fallout4.esm") as Keyword
+    endif
+    if BodyFriendlyKw == None
+        BodyFriendlyKw = Game.GetFormFromFile(0x0003D290, "Fallout4.esm") as Keyword
+    endif
+    if BodyConfidentKw == None
+        BodyConfidentKw = Game.GetFormFromFile(0x00022E49, "Fallout4.esm") as Keyword
+    endif
+    if BodyIrritatedKw == None
+        BodyIrritatedKw = Game.GetFormFromFile(0x00024593, "Fallout4.esm") as Keyword
+    endif
+    if BodyNervousKw == None
+        BodyNervousKw = Game.GetFormFromFile(0x0003D28F, "Fallout4.esm") as Keyword
+    endif
+    if IdleYes == None
+        IdleYes = Game.GetFormFromFile(0x00038C7B, "Fallout4.esm") as Idle
+    endif
+    if IdleShrug == None
+        IdleShrug = Game.GetFormFromFile(0x00038C7C, "Fallout4.esm") as Idle
+    endif
+    if IdlePointing == None
+        IdlePointing = Game.GetFormFromFile(0x0013A445, "Fallout4.esm") as Idle
+    endif
+    if IdleNo == None
+        IdleNo = Game.GetFormFromFile(0x00038C7A, "Fallout4.esm") as Idle
+    endif
+    if IdleThinking == None
+        IdleThinking = Game.GetFormFromFile(0x001E81AC, "Fallout4.esm") as Idle
+    endif
 EndFunction
 
 Function EmitVoiceState(string asState, float afNow)
@@ -105,6 +191,108 @@ Function ClearLookAtIfActive(Actor akComp)
     fLastLookAtStartRT = -999.0
 EndFunction
 
+Function StartCinematicDialogue(Actor akComp, Actor akPlayer, int aiCue, bool abUseCamera, float afNow)
+    if akComp == None || akPlayer == None
+        return
+    endif
+    EnsureCinematicForms()
+    bool bRomantic = (IsRomanticAV != None && akComp.GetValue(IsRomanticAV) >= 1.0)
+    Keyword kFace = FacePiperKw
+    Keyword kBody = BodyFriendlyKw
+    Idle kIdle = IdleYes
+
+    if aiCue == 1
+        if bRomantic && FaceFlirtingKw != None
+            kFace = FaceFlirtingKw
+        else
+            kFace = FaceHappyKw
+        endif
+        kBody = BodyFriendlyKw
+        kIdle = IdleYes
+    elseif aiCue == 2
+        kFace = FaceSarcasticKw
+        kBody = BodyConfidentKw
+        if (iGestureParity % 2) == 0
+            kIdle = IdleShrug
+        else
+            kIdle = IdlePointing
+        endif
+        iGestureParity += 1
+    elseif aiCue == 3
+        kFace = FaceAngryKw
+        kBody = BodyIrritatedKw
+        kIdle = IdleNo
+    elseif aiCue == 4
+        kFace = FaceConcernedKw
+        kBody = BodyNervousKw
+        kIdle = IdleThinking
+    else
+        if bRomantic && FaceFlirtingKw != None
+            kFace = FaceFlirtingKw
+        else
+            kFace = FacePiperKw
+        endif
+        kBody = BodyFriendlyKw
+        int iMod = iGestureParity % 3
+        if iMod == 0
+            kIdle = IdleYes
+        elseif iMod == 1
+            kIdle = IdleShrug
+        else
+            kIdle = IdleThinking
+        endif
+        iGestureParity += 1
+    endif
+
+    if kFace != None
+        akComp.ChangeAnimFaceArchetype(kFace)
+    endif
+    if kBody != None
+        akComp.ChangeAnimArchetype(kBody)
+    endif
+    akComp.SetHeadTracking(true)
+    akComp.SetLookAt(akPlayer, false)
+    bLookAtActive = true
+    fLastLookAtStartRT = afNow
+
+    if !akComp.IsInCombat() && !akPlayer.IsInCombat() && !akComp.IsSprinting() && akComp.GetSitState() == 0
+        if kIdle != None
+            akComp.PlayIdle(kIdle)
+        endif
+    endif
+
+    bool bStartedCam = false
+    if abUseCamera && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0
+        if !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 900.0)
+            Game.StartDialogueCameraOrCenterOnTarget(akComp)
+            bCinematicCamActive = true
+            bStartedCam = true
+        endif
+    endif
+
+    bCinematicSessionActive = true
+    fCinematicStartRT = afNow
+    Debug.OpenUserLog("PiperCompanionBridge")
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=start cue=" + aiCue + " cam=" + bStartedCam + " rt=" + afNow)
+EndFunction
+
+Function StopCinematicDialogue(Actor akComp, string asReason, float afNow)
+    if bCinematicCamActive
+        Game.StopDialogueCamera(false, false)
+        bCinematicCamActive = false
+    endif
+    if bCinematicSessionActive
+        if akComp != None
+            akComp.ChangeAnimFaceArchetype(None)
+            akComp.ChangeAnimArchetype(None)
+        endif
+        bCinematicSessionActive = false
+        fCinematicStartRT = -999.0
+        Debug.OpenUserLog("PiperCompanionBridge")
+        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=stop reason=" + asReason + " rt=" + afNow)
+    endif
+EndFunction
+
 Function UpdateGentleLookAt(Actor akComp, Actor akPlayer)
     if akComp == None || akPlayer == None
         return
@@ -135,7 +323,7 @@ Function UpdateGentleLookAt(Actor akComp, Actor akPlayer)
     endif
 EndFunction
 
-Function TriggerSaySlot(Actor akComp)
+Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
     if akComp == None
         return
     endif
@@ -151,21 +339,93 @@ Function TriggerSaySlot(Actor akComp)
     if LipAltCached == None
         LipAltCached = Game.GetFormFromFile(0x0008E3, "PiperCompanionAI.esp") as Topic
     endif
-    Topic kChosen = LipDynamicCached
-    if iLipSlotIndex == 1 && LipShortCached != None
-        kChosen = LipShortCached
-    elseif iLipSlotIndex == 2 && LipLongCached != None
-        kChosen = LipLongCached
-    elseif iLipSlotIndex == 3 && LipAltCached != None
-        kChosen = LipAltCached
+    if !abCombatOrSession
+        if DirectWarmCached == None
+            DirectWarmCached = Game.GetFormFromFile(0x0008E5, "PiperCompanionAI.esp") as Topic
+        endif
+        if DirectSarcasticCached == None
+            DirectSarcasticCached = Game.GetFormFromFile(0x0008E6, "PiperCompanionAI.esp") as Topic
+        endif
+        if DirectAngryCached == None
+            DirectAngryCached = Game.GetFormFromFile(0x0008E7, "PiperCompanionAI.esp") as Topic
+        endif
+        if DirectConcernedCached == None
+            DirectConcernedCached = Game.GetFormFromFile(0x0008E8, "PiperCompanionAI.esp") as Topic
+        endif
+        if DirectExprOnlyCached == None
+            DirectExprOnlyCached = Game.GetFormFromFile(0x0008E9, "PiperCompanionAI.esp") as Topic
+        endif
     endif
-    iLipSlotIndex += 1
-    if iLipSlotIndex > 3
-        iLipSlotIndex = 0
+
+    Topic kChosen = None
+    int iAckSlot = 0
+    int iCue = 0
+    bool bUseCam = false
+
+    bool bPollDirect = false
+    if !abCombatOrSession
+        int iStep = iPollStep
+        iPollStep += 1
+        if iPollStep > 6
+            iPollStep = 0
+        endif
+        if iStep == 1 && DirectWarmCached != None
+            kChosen = DirectWarmCached
+            iAckSlot = 5
+            iCue = 1
+            bUseCam = true
+            bPollDirect = true
+        elseif iStep == 2 && DirectSarcasticCached != None
+            kChosen = DirectSarcasticCached
+            iAckSlot = 6
+            iCue = 2
+            bUseCam = true
+            bPollDirect = true
+        elseif iStep == 4 && DirectAngryCached != None
+            kChosen = DirectAngryCached
+            iAckSlot = 7
+            iCue = 3
+            bUseCam = true
+            bPollDirect = true
+        elseif iStep == 5 && DirectConcernedCached != None
+            kChosen = DirectConcernedCached
+            iAckSlot = 8
+            iCue = 4
+            bUseCam = true
+            bPollDirect = true
+        elseif iStep == 6 && DirectExprOnlyCached != None
+            kChosen = DirectExprOnlyCached
+            iAckSlot = 9
+            iCue = 5
+            bUseCam = false
+            bPollDirect = true
+        endif
     endif
+
+    if !bPollDirect
+        kChosen = LipDynamicCached
+        if iLipSlotIndex == 1 && LipShortCached != None
+            kChosen = LipShortCached
+        elseif iLipSlotIndex == 2 && LipLongCached != None
+            kChosen = LipLongCached
+        elseif iLipSlotIndex == 3 && LipAltCached != None
+            kChosen = LipAltCached
+        endif
+        iLipSlotIndex += 1
+        if iLipSlotIndex > 3
+            iLipSlotIndex = 0
+        endif
+        iAckSlot = iLipSlotIndex
+        iCue = 0
+        bUseCam = false
+    endif
+
     if kChosen != None
         bOurSayStarted = true
         bSayAckLogged = false
+        iLastAckSlot = iAckSlot
+        iLastCue = iCue
+        bLastUseCam = bUseCam
         fLastOurSayCallRT = Utility.GetCurrentRealTime()
         iOurSaySeq += 1
         akComp.Say(kChosen, None, false, None)
@@ -179,6 +439,7 @@ Function FlushStuckTalking(Actor akComp, float afNow)
     if fLastUnstickRT > 0.0 && afNow >= fLastUnstickRT && (afNow - fLastUnstickRT) < 4.0
         return
     endif
+    StopCinematicDialogue(akComp, "unstick", afNow)
     if LipStopCached == None
         LipStopCached = Game.GetFormFromFile(0x0008E4, "PiperCompanionAI.esp") as Topic
     endif
@@ -202,6 +463,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
     float fNow = Utility.GetCurrentRealTime()
     if Utility.IsInMenuMode()
         bWasInMenu = true
+        StopCinematicDialogue(akComp, "in_menu", fNow)
         ClearLookAtIfActive(akComp)
         bWasAISpeaking = false
         bOurSayStarted = false
@@ -217,6 +479,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         EmitVoiceState("menu_exit", fNow)
     endif
     if akComp.IsInDialogueWithPlayer()
+        StopCinematicDialogue(akComp, "piper_dialogue", fNow)
         ClearLookAtIfActive(akComp)
         bWasAISpeaking = false
         bOurSayStarted = false
@@ -233,6 +496,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         bSafeCached = (sCachedBlockReason == "")
     endif
     if !bSafeCached
+        StopCinematicDialogue(akComp, sCachedBlockReason, fNow)
         ClearLookAtIfActive(akComp)
         bWasAISpeaking = false
         bOurSayStarted = false
@@ -241,10 +505,19 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         EmitVoiceState(sCachedBlockReason, fNow)
         return
     endif
-    if bLookAtActive || fLastLookAtStartRT > 0.0
-        if akComp.IsInCombat() || akPlayer.IsInCombat() || akComp.GetCombatState() != 0
-            ClearLookAtIfActive(akComp)
+
+    bool bInCombatNow = akComp.IsInCombat() || akPlayer.IsInCombat() || akComp.GetCombatState() != 0
+    if bCinematicSessionActive || bCinematicCamActive
+        if bInCombatNow
+            StopCinematicDialogue(akComp, "combat", fNow)
+        elseif akPlayer.IsSprinting() || !IsInSpeechRange(akComp, akPlayer, 1000.0)
+            StopCinematicDialogue(akComp, "moved_away", fNow)
+        elseif fCinematicStartRT > 0.0 && fNow >= fCinematicStartRT && (fNow - fCinematicStartRT) >= 45.0
+            StopCinematicDialogue(akComp, "timeout", fNow)
         endif
+    endif
+    if (bLookAtActive || fLastLookAtStartRT > 0.0) && bInCombatNow
+        ClearLookAtIfActive(akComp)
     endif
     if bPendingLoadUnstick
         if !akComp.Is3DLoaded()
@@ -266,7 +539,10 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
                 if !bSayAckLogged
                     bSayAckLogged = true
                     Debug.OpenUserLog("PiperCompanionBridge")
-                    Debug.TraceUser("PiperCompanionBridge", "[PIPER_SAY_ACK] slot=" + iLipSlotIndex + " seq=" + iOurSaySeq + " drv=2 rt=" + fNow)
+                    Debug.TraceUser("PiperCompanionBridge", "[PIPER_SAY_ACK] slot=" + iLastAckSlot + " seq=" + iOurSaySeq + " drv=2 cue=" + iLastCue + " rt=" + fNow)
+                    if iLastCue > 0 && !bCinematicSessionActive && !bInCombatNow
+                        StartCinematicDialogue(akComp, akPlayer, iLastCue, bLastUseCam, fNow)
+                    endif
                 endif
                 bWasAISpeaking = true
                 sLastBlockState = ""
@@ -286,7 +562,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         return
     endif
     fVanillaTalkStartRT = -999.0
-    if bOurSayStarted && fLastOurSayCallRT > 0.0 && fNow >= fLastOurSayCallRT && (fNow - fLastOurSayCallRT) < 0.22
+    if bOurSayStarted && fLastOurSayCallRT > 0.0 && fNow >= fLastOurSayCallRT && (fNow - fLastOurSayCallRT) < 0.18
         return
     endif
     sLastBlockState = ""
@@ -296,12 +572,16 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         bSayAckLogged = false
         fLastLipEndRT = fNow
     endif
+    if (bCinematicSessionActive || bCinematicCamActive) && fLastLipEndRT > 0.0 && fNow >= fLastLipEndRT && (fNow - fLastLipEndRT) >= 1.6
+        StopCinematicDialogue(akComp, "done", fNow)
+    endif
+    bool bSkipDirectSlots = bInCombatNow || bCinematicSessionActive
     if fLastLipEndRT > 0.0 && fNow >= fLastLipEndRT && (fNow - fLastLipEndRT) < 2.2
-        TriggerSaySlot(akComp)
+        TriggerSaySlot(akComp, bSkipDirectSlots)
         return
     endif
     ClearLookAtIfActive(akComp)
-    TriggerSaySlot(akComp)
+    TriggerSaySlot(akComp, bSkipDirectSlots)
 EndFunction
 
 Event OnQuestInit()
@@ -315,10 +595,16 @@ Event OnQuestInit()
 EndEvent
 
 Event Actor.OnPlayerLoadGame(Actor akSender)
+    Actor kPiperLoad = GetPiperActor()
+    StopCinematicDialogue(kPiperLoad, "load_game", Utility.GetCurrentRealTime())
     bWasInMenu = false
     bWasAISpeaking = false
     bOurSayStarted = false
     bSayAckLogged = false
+    iPollStep = 0
+    iLastAckSlot = 0
+    iLastCue = 0
+    bLastUseCam = false
     fLastSafeCheckRT = -999.0
     bSafeCached = false
     sCachedBlockReason = ""

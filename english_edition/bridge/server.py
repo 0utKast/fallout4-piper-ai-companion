@@ -23,7 +23,7 @@ import personas
 import prompt
 import quest_awareness
 from barks import is_bark_event, pick_bark_text, pick_checking_notes_bark
-from decide import FALLBACK_ACTION, Result, decide, ensure_ollama_running, get_kobold_model_name, will_use_kobold_llm
+from decide import FALLBACK_ACTION, Result, decide, ensure_ollama_running, extract_and_strip_stage_cues, get_kobold_model_name, resolve_direct_cinematic_cue, will_use_kobold_llm
 from fo4_resolver import build_or_load_forms_db, enrich_papyrus_snapshot, resolve_fid
 from hud_subtitle import SubtitleHUD
 from lore_rag import get_lore_rag
@@ -1249,14 +1249,27 @@ def process_snapshot(
         voice_first_clause_s = 0.0
         t_decide_start = time.perf_counter()
 
+        is_direct_cin_eligible = bool(
+            ev in ("player_chat", "what_do_you_think", "campfire")
+            and not bool((snapshot.get("player") or {}).get("in_combat"))
+            and float(dist) <= 12.0
+            and (personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic") != "off"
+        )
+
         def _on_clause(clause: str) -> None:
             nonlocal voice_dispatched_live, voice_first_clause_s
-            streamed_clauses.append(clause)
+            clean_c, c_hint = extract_and_strip_stage_cues(clause)
+            if not clean_c:
+                return
+            streamed_clauses.append(clean_c)
             partial_text = " ".join(streamed_clauses)
             if hud:
                 hud.show(speaker_name, partial_text)
             if can_stream_voice_live:
-                voice.speak_clause(clause, distance_m=dist, trace=trace)
+                if is_direct_cin_eligible and trace is not None and not getattr(trace, "direct_cue", ""):
+                    cin_m = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic"
+                    trace.direct_cue = "expressions" if cin_m == "expressions" else resolve_direct_cinematic_cue(text=clean_c, stage_hint=c_hint)
+                voice.speak_clause(clean_c, distance_m=dist, trace=trace)
                 voice_dispatched_live = True
                 if voice_first_clause_s == 0.0:
                     voice_first_clause_s = time.perf_counter() - t_decide_start
@@ -1286,7 +1299,9 @@ def process_snapshot(
             trace=trace,
         )
 
-        say_raw = (result.decision.get("say") or "").strip()
+        say_raw, stage_hint_srv = extract_and_strip_stage_cues((result.decision.get("say") or "").strip())
+        if stage_hint_srv and not result.decision.get("_stage_hint"):
+            result.decision["_stage_hint"] = stage_hint_srv
         say_raw = re.sub(r"[^\x00-\xFF¡¿«»—–’'\"…]+", "", say_raw).strip()
         say_raw = re.sub(r"\s{2,}", " ", say_raw)
         result.decision["say"] = say_raw
@@ -1379,6 +1394,18 @@ def process_snapshot(
                             "● Ready — Type your next message to Piper and press ENTER (or ESC/F8 to return to Fallout 4).",
                         )
                 if voice and (not voice_dispatched_live or queued_behind_speech):
+                    if is_direct_cin_eligible and trace is not None and not getattr(trace, "direct_cue", ""):
+                        cin_m = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic"
+                        trace.direct_cue = (
+                            "expressions"
+                            if cin_m == "expressions"
+                            else resolve_direct_cinematic_cue(
+                                mood=str(result.decision.get("mood") or ""),
+                                gesture=str(result.decision.get("gesture") or ""),
+                                text=say_text,
+                                stage_hint=str(result.decision.get("_stage_hint") or ""),
+                            )
+                        )
                     voice.speak(say_text, distance_m=dist, trace=trace)
 
         clean_log_snap = {k: v for k, v in snapshot.items() if not str(k).startswith("_")}

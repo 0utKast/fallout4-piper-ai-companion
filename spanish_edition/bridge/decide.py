@@ -297,8 +297,85 @@ def _trim_say(text: str, max_chars: int) -> str:
     return cut.rsplit(" ", 1)[0].strip() + "."
 
 
+_STAGE_CUE_RE = re.compile(r"\*([^*\n]{1,60})\*|\[([^\]\n]{1,40})\]")
+
+
+def _infer_cue_from_text(text: str) -> str:
+    low = (text or "").lower()
+    if any(k in low for k in (
+        "angry", "mad", "furious", "stern", "glare", "scowl", "cross", "crossed", "arms",
+        "annoy", "irritat", "point", "snarl", "frown", "enfad", "furi", "molest", "brazos",
+        "señal", "ceño", "damn it", "bastard", "hell no", "shut up", "no way", "maldit",
+    )):
+        return "angry"
+    if any(k in low for k in (
+        "concern", "worry", "worried", "sad", "somber", "nervous", "sigh", "think", "thought",
+        "careful", "afraid", "scared", "preocup", "trist", "suspir", "pens", "cuidado", "tem",
+    )):
+        return "concerned"
+    if any(k in low for k in (
+        "sarcast", "smirk", "shrug", "eye roll", "eyebrow", "teas", "amuse", "chuckle",
+        "scoff", "playful", "iron", "wry", "confident", "burl", "encog", "sonrisa irón",
+        "ceja", "segur", "irón", "yeah right", "sure, blue",
+    )):
+        return "sarcastic"
+    if any(k in low for k in (
+        "smile", "grin", "warm", "happy", "cheer", "laugh", "flirt", "affection", "love",
+        "hug", "wink", "nod", "proud", "grateful", "sonr", "cálid", "feliz", "alegr", "rís",
+        "coquet", "cariñ", "amo", "orgull", "asient", "guiñ",
+    )):
+        return "warm"
+    return ""
+
+
+def extract_and_strip_stage_cues(text: str) -> tuple[str, str]:
+    """Elimina acotaciones `*gestos*` o `[acciones]` antes del TTS y devuelve `(texto_limpio, pista_gesto)`."""
+    if not text:
+        return "", ""
+    cues: list[str] = []
+
+    def _repl(m: re.Match) -> str:
+        inner = (m.group(1) or m.group(2) or "").strip()
+        if inner:
+            cues.append(inner)
+        return " "
+
+    cleaned = _STAGE_CUE_RE.sub(_repl, text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    hint = _infer_cue_from_text(" ".join(cues)) if cues else ""
+    return cleaned, hint
+
+
+def resolve_direct_cinematic_cue(
+    mood: str = "",
+    gesture: str = "",
+    text: str = "",
+    stage_hint: str = "",
+) -> str:
+    """Asigna emoción/gesto/acotación a uno de los 4 slots expresivos del ESP."""
+    g = (gesture or "").strip().lower()
+    if g in ("warm", "friendly", "happy", "flirty", "flirting", "cheerful", "affectionate", "calido", "cálido", "feliz"):
+        return "warm"
+    if g in ("sarcastic", "amused", "confident", "smirk", "shrug", "teasing", "pointing", "explain", "sarcastico", "sarcástico", "seguro"):
+        return "sarcastic"
+    if g in ("angry", "stern", "irritated", "defiant", "disgusted", "cross_arms", "annoyed", "enfadado", "serio"):
+        return "angry"
+    if g in ("concerned", "worried", "thinking", "sad", "nervous", "somber", "careful", "puzzled", "preocupado", "pensativo"):
+        return "concerned"
+    if stage_hint in ("warm", "sarcastic", "angry", "concerned"):
+        return stage_hint
+    m_cue = _infer_cue_from_text(mood)
+    if m_cue:
+        return m_cue
+    t_cue = _infer_cue_from_text(text)
+    if t_cue:
+        return t_cue
+    return "warm"
+
+
 def _clean_partial_say(raw_escaped: str) -> str:
     text = raw_escaped.replace('\\"', '"').replace("\\n", " ").replace("\\t", " ")
+    text = _STAGE_CUE_RE.sub(" ", text)
     text = re.sub(r"[^\x00-\xFF¡¿«»—–’'\"…]+", "", text)
     text = re.sub(r"\s{2,}", " ", text).lstrip()
     return text
@@ -570,13 +647,24 @@ def decide(
         if first_max_words > 0
         else ""
     )
-    json_hint = (
-        '\nResponde ÚNICAMENTE con un objeto JSON poniendo "say" PRIMERO: '
-        '{"say": "...", "action": "follow", "mood": "cheerful"} '
-        'donde "say" DEBE estar escrito en español natural en primera persona ("yo", "mi") como Piper Wright siguiendo estrictamente tu Personalidad y Calibración de arriba, '
-        'respondiendo exactamente a lo preguntado o sucedido sin mezclar temas no relacionados.'
-        + first_word_hint
-    )
+    is_direct_cin = is_chat or ev in ("what_do_you_think", "campfire")
+    if is_direct_cin:
+        json_hint = (
+            '\nResponde ÚNICAMENTE con un objeto JSON poniendo "say" PRIMERO: '
+            '{"say": "...", "action": "follow", "mood": "cheerful", "gesture": "warm"} '
+            'donde "gesture" debe ser uno de "warm", "sarcastic", "angry", "concerned" o "confident", '
+            'y "say" DEBE estar escrito en español natural en primera persona ("yo", "mi") como Piper Wright siguiendo estrictamente tu Personalidad y Calibración de arriba, '
+            'SIN *asteriscos* ni [acotaciones escénicas] dentro de "say", respondiendo exactamente a lo preguntado o sucedido sin mezclar temas no relacionados.'
+            + first_word_hint
+        )
+    else:
+        json_hint = (
+            '\nResponde ÚNICAMENTE con un objeto JSON poniendo "say" PRIMERO: '
+            '{"say": "...", "action": "follow", "mood": "cheerful"} '
+            'donde "say" DEBE estar escrito en español natural en primera persona ("yo", "mi") como Piper Wright siguiendo estrictamente tu Personalidad y Calibración de arriba, '
+            'SIN *asteriscos* ni [acotaciones escénicas] dentro de "say", respondiendo exactamente a lo preguntado o sucedido sin mezclar temas no relacionados.'
+            + first_word_hint
+        )
     messages = [
         {"role": "system", "content": system_prompt() + json_hint},
         {"role": "user", "content": user_message(state, snapshot)},
@@ -827,7 +915,12 @@ def decide(
                     break
 
     if isinstance(decision.get("say"), str):
-        decision["say"] = _trim_say(_clean_partial_say(decision["say"]), max_say)
+        stripped_say, stage_hint = extract_and_strip_stage_cues(decision["say"])
+        if stage_hint:
+            decision["_stage_hint"] = stage_hint
+        decision["say"] = _trim_say(_clean_partial_say(stripped_say), max_say)
+    if isinstance(decision.get("gesture"), str):
+        decision["gesture"] = decision["gesture"].strip().lower()
     problems = validate(decision, max_say=max_say)
     if problems:
         return _emit_llm_done(

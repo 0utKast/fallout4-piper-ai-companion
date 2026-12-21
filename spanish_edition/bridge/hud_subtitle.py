@@ -785,6 +785,17 @@ class SubtitleHUD:
                 _notify_ui_sync()
                 _focus_entry()
 
+            def _cycle_cinematic_mode() -> None:
+                order = ("cinematic", "expressions", "off")
+                cur_cm = personas.cinematic_dialogue_mode()
+                nxt = order[(order.index(cur_cm) + 1) % len(order)] if cur_cm in order else "cinematic"
+                try:
+                    personas.save_user_override("cinematic_dialogue_mode", nxt)
+                except Exception:
+                    pass
+                _notify_ui_sync()
+                _focus_entry()
+
             def _toggle_subtitles() -> None:
                 nonlocal subs_enabled
                 subs_enabled = not subs_enabled
@@ -1161,6 +1172,27 @@ class SubtitleHUD:
                     command=_cycle_lip_sync_mode,
                 )
                 s_btn_lip_mode.pack(side="left", fill="x", expand=True)
+
+                row_cin_mode = tk.Frame(sec_audio, bg="#0D1911")
+                row_cin_mode.pack(side="top", fill="x", pady=3)
+                tk.Label(
+                    row_cin_mode,
+                    text="Respuestas Directas (Cinemática):",
+                    font=("Consolas", 10, "bold"),
+                    fg="#E8F5E9",
+                    bg="#0D1911",
+                    width=28,
+                    anchor="w",
+                ).pack(side="left")
+                s_btn_cin_mode = tk.Button(
+                    row_cin_mode,
+                    font=("Consolas", 10, "bold"),
+                    relief="flat",
+                    padx=12,
+                    pady=4,
+                    command=_cycle_cinematic_mode,
+                )
+                s_btn_cin_mode.pack(side="left", fill="x", expand=True)
 
                 row_fwords = tk.Frame(sec_audio, bg="#0D1911")
                 row_fwords.pack(side="top", fill="x", pady=4)
@@ -2168,6 +2200,25 @@ class SubtitleHUD:
                     else:
                         s_btn_lip_mode.config(
                             text=" ⚡ Sinc. Labial: SOLO CHAT FaceFX (Ambiente Rápido — Recom.) ",
+                            fg="#08110B",
+                            bg="#26FF7E",
+                        )
+                    cm_cur = personas._normalize_cinematic_dialogue_mode(str(cfg_s.get("cinematic_dialogue_mode", "cinematic")))
+                    if cm_cur == "expressions":
+                        s_btn_cin_mode.config(
+                            text=" 🎭 Respuestas Directas: SOLO EXPRESIONES (Caras y Gestos, Cámara Libre) ",
+                            fg="#08110B",
+                            bg="#80D8FF",
+                        )
+                    elif cm_cur == "off":
+                        s_btn_cin_mode.config(
+                            text=" 💬 Respuestas Directas: DESACTIVADO (Solo Voz 3D Estándar) ",
+                            fg="#FFD54F",
+                            bg="#13261A",
+                        )
+                    else:
+                        s_btn_cin_mode.config(
+                            text=" 🎬 Respuestas Directas: CINEMÁTICA (Cámara de Diálogo + Expresiones y Gestos) ",
                             fg="#08110B",
                             bg="#26FF7E",
                         )

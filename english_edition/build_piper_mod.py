@@ -400,7 +400,12 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         + make_lip_kywd(0x010008C1, "KywdPiperLipSyncShort")
         + make_lip_kywd(0x010008C2, "KywdPiperLipSyncLong")
         + make_lip_kywd(0x010008C3, "KywdPiperLipSyncAlt")
-        + make_lip_kywd(0x010008C4, "KywdPiperLipSyncStop"),
+        + make_lip_kywd(0x010008C4, "KywdPiperLipSyncStop")
+        + make_lip_kywd(0x010008C5, "KywdPiperDirectWarm")
+        + make_lip_kywd(0x010008C6, "KywdPiperDirectSarcastic")
+        + make_lip_kywd(0x010008C7, "KywdPiperDirectAngry")
+        + make_lip_kywd(0x010008C8, "KywdPiperDirectConcerned")
+        + make_lip_kywd(0x010008C9, "KywdPiperDirectExprOnly"),
     )
 
     def make_lip_branch_dial_and_info(
@@ -410,6 +415,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         dial_edid: str,
         info_fid: int,
         kywd_fid: int,
+        emotion_fid: int = 0x000C866F,
     ) -> bytes:
         dlbr_subs = (
             pack_zstr("EDID", dlbr_edid)
@@ -432,7 +438,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         )
         dial_r = pack_record("DIAL", dial_fid, dial_subs)
         # Fallout 4 (fver=131) requires a 20-byte TRDA subrecord (4B Emotion + 1B RespNum + 5B Flags + 2B Cam + 8B Alias=-1)
-        trda_bytes = bytes.fromhex("6f860c000100000000010000ffffffffffffffff")
+        trda_bytes = struct.pack("<I", emotion_fid) + bytes.fromhex("0100000000010000ffffffffffffffff")
         # Speaker condition CTDA: GetIsID(0x00002F1E / EncPiper) == 1.0
         ctda_piper = bytes.fromhex("001d000a0000803f4800b9261e2f0000000000000000000000000000ffffffff")
         info_subs = (
@@ -458,6 +464,11 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         + make_lip_branch_dial_and_info(0x010008DC, "PiperLipSyncBranchLong", 0x010008E2, "TopicPiperLipSyncLong", 0x010008F2, 0x010008C2)
         + make_lip_branch_dial_and_info(0x010008DD, "PiperLipSyncBranchAlt", 0x010008E3, "TopicPiperLipSyncAlt", 0x010008F3, 0x010008C3)
         + make_lip_branch_dial_and_info(0x010008DF, "PiperLipSyncBranchStop", 0x010008E4, "TopicPiperLipSyncStop", 0x010008F4, 0x010008C4)
+        + make_lip_branch_dial_and_info(0x01000905, "PiperDirectBranchWarm", 0x010008E5, "TopicPiperDirectWarm", 0x010008F5, 0x010008C5, emotion_fid=0x000FA847)
+        + make_lip_branch_dial_and_info(0x01000906, "PiperDirectBranchSarcastic", 0x010008E6, "TopicPiperDirectSarcastic", 0x010008F6, 0x010008C6, emotion_fid=0x000FA84E)
+        + make_lip_branch_dial_and_info(0x01000907, "PiperDirectBranchAngry", 0x010008E7, "TopicPiperDirectAngry", 0x010008F7, 0x010008C7, emotion_fid=0x000FA84A)
+        + make_lip_branch_dial_and_info(0x01000908, "PiperDirectBranchConcerned", 0x010008E8, "TopicPiperDirectConcerned", 0x010008F8, 0x010008C8, emotion_fid=0x000FA84C)
+        + make_lip_branch_dial_and_info(0x01000909, "PiperDirectBranchExprOnly", 0x010008E9, "TopicPiperDirectExprOnly", 0x010008F9, 0x010008C9, emotion_fid=0x00198BC6)
     )
     q_children_grup = b"GRUP" + struct.pack("<IIIII", 24 + len(q_children), 0x01000800, 10, 0, 0) + q_children
 
@@ -501,7 +512,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
 
     total_items = count_esp_items(all_grups, 0, len(all_grups))
     tes4_subs = (
-        pack_sub("HEDR", struct.pack("<fII", 1.0, total_items, 0x00000900))
+        pack_sub("HEDR", struct.pack("<fII", 1.0, total_items, 0x00000920))
         + pack_zstr("CNAM", "OutKast & Antigravity")
         + pack_zstr(
             "SNAM",

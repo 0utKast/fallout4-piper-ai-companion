@@ -61,6 +61,11 @@ _ALL_SLOTS = (
     "000008F2_1.fuz",
     "000008F3_1.fuz",
     "000008F4_1.fuz",
+    "000008F5_1.fuz",
+    "000008F6_1.fuz",
+    "000008F7_1.fuz",
+    "000008F8_1.fuz",
+    "000008F9_1.fuz",
 )
 _ACTIVE_SLOTS = (
     "000008F0_1.fuz",
@@ -68,6 +73,20 @@ _ACTIVE_SLOTS = (
     "000008F2_1.fuz",
     "000008F3_1.fuz",
 )
+_CINEMATIC_SLOT_FILES = {
+    5: "000008F5_1.fuz",
+    6: "000008F6_1.fuz",
+    7: "000008F7_1.fuz",
+    8: "000008F8_1.fuz",
+    9: "000008F9_1.fuz",
+}
+CUE_TO_CINEMATIC_SLOT = {
+    "warm": "000008F5_1.fuz",
+    "sarcastic": "000008F6_1.fuz",
+    "angry": "000008F7_1.fuz",
+    "concerned": "000008F8_1.fuz",
+    "expressions": "000008F9_1.fuz",
+}
 
 _BUCKETS = [
     (1.45, "lip_01s.fuz"),
@@ -930,8 +949,10 @@ def stage_lipsync_or_fuz(
     spoken_text: str = "",
     prefer_true_fuz: bool = False,
     prebuilt_payload: tuple[bytes | None, bool] | None = None,
+    target_slot: str | None = None,
 ) -> tuple[bool, bool]:
-    """Stages a duration-exact `.fuz` into all 4 active Piper loose voice slots (`000008F0_1`..`000008F3_1`).
+    """Stages a duration-exact `.fuz` into active slots (`000008F0_1`..`000008F3_1`), or exclusively into
+    a single expressive direct-reply slot (`000008F5_1`..`000008F9_1`) while disarming all others.
 
     Returns `(staged_ok, has_embedded_xwm_audio)`.
     """
@@ -940,6 +961,7 @@ def stage_lipsync_or_fuz(
     if not vdirs:
         return False, False
 
+    zero_fuz = _build_zero_lip_fuz()
     with _STAGE_LOCK:
         _SPEECH_SEQ += 1
         _ACTIVE_SPEECH_UNTIL = time.monotonic() + max(0.5, float(dur_s)) + 0.35
@@ -952,6 +974,7 @@ def stage_lipsync_or_fuz(
         if not src_bytes:
             return False, False
 
+        active_set = {target_slot} if (target_slot and target_slot in _ALL_SLOTS) else set(_ACTIVE_SLOTS)
         written = 0
         missed: list[Path] = []
         for vdir in vdirs:
@@ -959,14 +982,19 @@ def stage_lipsync_or_fuz(
                 vdir.mkdir(parents=True, exist_ok=True)
             except OSError:
                 continue
-            for slot in _ACTIVE_SLOTS:
+            for slot in _ALL_SLOTS:
                 dst = vdir / slot
-                try:
-                    dst.write_bytes(src_bytes)
-                    written += 1
-                except OSError:
-                    missed.append(dst)
-                    continue
+                if slot in active_set:
+                    try:
+                        dst.write_bytes(src_bytes)
+                        written += 1
+                    except OSError:
+                        missed.append(dst)
+                elif zero_fuz:
+                    try:
+                        dst.write_bytes(zero_fuz)
+                    except OSError:
+                        pass
         if missed:
             for retry_delay in (0.025, 0.055):
                 time.sleep(retry_delay)
@@ -1017,12 +1045,15 @@ def _write_zero_fuz_to_all_slots(zero_fuz: bytes) -> bool:
 
 
 def disarm_inactive_voice_slots(playing_slot_idx: int) -> None:
-    """Disarms all slots except the actively playing `playing_slot_idx` so the engine never repeats a finished line."""
+    """Disarms all slots except the actively playing slot (normal `0..3` or cinematic `5..9`)."""
     zero_fuz = _build_zero_lip_fuz()
     if not zero_fuz:
         return
-    keep_idx = int(playing_slot_idx) % len(_ACTIVE_SLOTS)
-    keep_slot = _ACTIVE_SLOTS[keep_idx]
+    if playing_slot_idx in _CINEMATIC_SLOT_FILES:
+        keep_slot = _CINEMATIC_SLOT_FILES[playing_slot_idx]
+    else:
+        keep_idx = int(playing_slot_idx) % len(_ACTIVE_SLOTS)
+        keep_slot = _ACTIVE_SLOTS[keep_idx]
     with _STAGE_LOCK:
         for vdir in _find_all_voice_dirs():
             if not vdir.is_dir():
@@ -1439,16 +1470,20 @@ class FalloutLipSyncDriver:
                     self._voice_state_offsets[lp] = sz
                     if b"[PIPER_SAY_ACK]" in chunk:
                         m = re.search(rb"\[PIPER_SAY_ACK\]\s*slot=(\d+)", chunk)
-                        slot_val = (int(m.group(1)) % 4) if m else None
+                        raw_slot = int(m.group(1)) if m else None
+                        slot_val = (raw_slot if raw_slot >= 5 else (raw_slot % 4)) if raw_slot is not None else None
                         m_seq = re.search(rb"\[PIPER_SAY_ACK\][^\r\n]*\bseq=(\d+)", chunk)
                         seq_val = int(m_seq.group(1)) if m_seq else None
                         m_drv = re.search(rb"\[PIPER_SAY_ACK\][^\r\n]*\bdrv=(\d+)", chunk)
                         drv_val = int(m_drv.group(1)) if m_drv else None
+                        m_cue = re.search(rb"\[PIPER_SAY_ACK\][^\r\n]*\bcue=(\d+)", chunk)
+                        cue_val = int(m_cue.group(1)) if m_cue else None
                         self.last_ack_info = {
                             "acked": True,
                             "slot": slot_val,
                             "seq": seq_val,
                             "drv": drv_val,
+                            "cue": cue_val,
                             "wait_ms": int(round((time.monotonic() - t0) * 1000.0)),
                         }
                         return True, slot_val
@@ -1575,6 +1610,7 @@ class FalloutLipSyncDriver:
         prefer_true_fuz: bool = False,
         prebuilt_payload: tuple[bytes | None, bool] | None = None,
         fast_lip: bool = False,
+        target_slot: str | None = None,
     ) -> tuple[float, bool]:
         """Stages `.fuz` lip-sync (and embedded `.xwm` audio when `prefer_true_fuz=True`).
 
@@ -1628,10 +1664,12 @@ class FalloutLipSyncDriver:
             spoken_text=text,
             prefer_true_fuz=effective_prefer_fuz,
             prebuilt_payload=prebuilt_payload,
+            target_slot=target_slot,
         )
         self.last_build_info["stage_ms"] = int(round((time.perf_counter() - t_stage0) * 1000.0))
         self.last_build_info["staged_ok"] = bool(staged_ok)
         self.last_build_info["true_fuz"] = bool(has_embedded_audio)
+        self._last_target_slot = target_slot
         if staged_ok and has_embedded_audio and prebuilt_payload is not None and prebuilt_payload[0]:
             self._last_staged_fuz = (prebuilt_payload[0], float(dur_s))
         else:
@@ -1648,6 +1686,7 @@ class FalloutLipSyncDriver:
             dur_s,
             prefer_true_fuz=True,
             prebuilt_payload=(fuz_bytes, True),
+            target_slot=getattr(self, "_last_target_slot", None),
         )
         return bool(staged_ok and has_emb)
 

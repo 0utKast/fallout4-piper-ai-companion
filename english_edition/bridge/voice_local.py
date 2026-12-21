@@ -44,7 +44,7 @@ except ImportError:
 
 import diag_log
 import personas
-from lip_sync import FalloutLipSyncDriver, wav_duration_seconds
+from lip_sync import CUE_TO_CINEMATIC_SLOT, FalloutLipSyncDriver, wav_duration_seconds
 
 HERE = Path(__file__).resolve().parent
 
@@ -917,6 +917,14 @@ class LocalVoice:
         t_play0 = time.monotonic()
         dur_s = 0.0
         is_true_fuz = False
+        target_slot = None
+        direct_cue = ""
+        if prefer_fuz and clause_idx == 1 and trace is not None:
+            raw_cue = str(getattr(trace, "direct_cue", "") or "").strip().lower()
+            cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic"
+            if raw_cue and cin_mode != "off":
+                direct_cue = "expressions" if cin_mode == "expressions" else raw_cue
+                target_slot = CUE_TO_CINEMATIC_SLOT.get(direct_cue)
         if self.lip_driver is not None:
             dur_s, is_true_fuz = self.lip_driver.start_clause_lipsync(
                 wav_bytes,
@@ -924,16 +932,18 @@ class LocalVoice:
                 prefer_true_fuz=prefer_fuz,
                 prebuilt_payload=prebuilt,
                 fast_lip=_use_waveform_lip(trace),
+                **({"target_slot": target_slot} if target_slot else {}),
             )
             if trace is not None:
                 bi = getattr(self.lip_driver, "last_build_info", None) or {}
                 if prebuilt is None and bi and bi.get("lip_mode") != "skipped_in_menu":
                     self._emit_fuz_build_diag(trace, clause_idx, clause_total)
+                _cin_tag = f" cue={direct_cue} slot_target={target_slot}" if target_slot else ""
                 diag_log.emit(
                     "10.FUZ_STAGE",
                     (
                         f"clause={clause_idx}/{clause_total} stage_ms={bi.get('stage_ms', 0)} "
-                        f"true_fuz={is_true_fuz} dur_s={dur_s:.2f} staged_ok={bi.get('staged_ok', True)}"
+                        f"true_fuz={is_true_fuz} dur_s={dur_s:.2f} staged_ok={bi.get('staged_ok', True)}{_cin_tag}"
                     ),
                     trace=trace,
                 )
@@ -947,6 +957,7 @@ class LocalVoice:
                 trace=trace,
                 clause_idx=clause_idx,
                 clause_total=clause_total,
+                is_cinematic_target=bool(target_slot),
             )
         else:
             if self._strict_3d_only_active():
@@ -989,6 +1000,7 @@ class LocalVoice:
         trace=None,
         clause_idx: int = 1,
         clause_total: int = 1,
+        is_cinematic_target: bool = False,
     ) -> None:
         """Waits briefly for Papyrus `[PIPER_SAY_ACK]`; if blocked by menu/scene/cull, disarms 3D `.fuz` and plays 2D audio."""
         if dur_s <= 0.0:
@@ -998,7 +1010,7 @@ class LocalVoice:
         ack_ok = False
         next_slot: int | None = None
         try:
-            ack_timeout = 2.80 if clause_idx > 1 else 2.50
+            ack_timeout = 3.20 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
             if self.lip_driver is not None:
                 ack_ok, next_slot = self.lip_driver.wait_for_say_ack_slot(ack_timeout, self._interrupt_event)
             t_ack = time.monotonic()
@@ -1142,7 +1154,7 @@ class LocalVoice:
                     ack_seq = ack_info.get("seq")
                     ack_ok = late_ok
                     play_mode_lbl = "3D_FUZ_LATE" if late_ok else "3D_FUZ_LOCKED"
-            playing_slot = ((next_slot - 1) % 4) if next_slot is not None else None
+            playing_slot = (next_slot if next_slot >= 5 else ((next_slot - 1) % 4)) if next_slot is not None else None
             if trace is not None:
                 disarm_note = "" if play_mode_lbl == "3D_FUZ" else f" all_disarmed={all_disarmed}"
                 _drv_val = ack_info.get("drv")

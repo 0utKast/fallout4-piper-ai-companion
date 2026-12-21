@@ -42,6 +42,7 @@ FACTORY_DEFAULTS = {
     "fuz_clause_streaming": "yes",
     "allow_2d_voice_fallback": "yes",
     "lip_sync_mode": "chat_only",
+    "cinematic_dialogue_mode": "cinematic",
     "first_sentence_max_words": "0",
     "tts_min_clause_words": "3",
     "lip_sync_offset_ms": "180",
@@ -107,6 +108,10 @@ KEY_ALIASES = {
     "exploration_talkativeness": "exploration_comment_frequency",
     "frecuencia_combate": "combat_comment_frequency",
     "frecuencia_exploracion": "exploration_comment_frequency",
+    "cinematic_mode": "cinematic_dialogue_mode",
+    "cinematic_direct_replies": "cinematic_dialogue_mode",
+    "direct_reply_cinematic": "cinematic_dialogue_mode",
+    "modo_cinematico": "cinematic_dialogue_mode",
 }
 
 KOBOLD_BACKEND_ALIASES = {
@@ -243,6 +248,7 @@ def _update_ini_file_in_place(ini_path: Path, values: dict[str, str]) -> None:
         "fuz_clause_streaming",
         "allow_2d_voice_fallback",
         "lip_sync_mode",
+        "cinematic_dialogue_mode",
         "first_sentence_max_words",
         "tts_min_clause_words",
         "stt_ptt_postroll_ms",
@@ -449,6 +455,15 @@ def _get_ini_mtimes(cdir: Path) -> tuple[float, float]:
     return (m1, m2)
 
 
+def _normalize_cinematic_dialogue_mode(raw: str) -> str:
+    val = _clean_val(raw).lower().replace("-", "_").replace(" ", "_")
+    if val in ("0", "off", "no", "false", "disabled", "none", "standard", "desactivado", "apagado"):
+        return "off"
+    if val in ("1", "expressions", "expr", "expressions_only", "gestures", "gestures_only", "no_camera", "expresiones", "solo_expresiones"):
+        return "expressions"
+    return "cinematic"
+
+
 def _normalize_lip_sync_mode(raw: str) -> str:
     val = _clean_val(raw).lower().replace("-", "_").replace(" ", "_")
     if val in ("1", "non_combat", "all_non_combat", "always", "facefx", "facefx_non_combat"):
@@ -526,6 +541,7 @@ def load(companion_id: str | None = None) -> dict:
         "fuz_clause_streaming": _clean_val(os.environ.get("FUZ_CLAUSE_STREAMING") or sec.get("fuz_clause_streaming", "yes")).lower() in ("yes", "true", "1", "on", "si", "sí"),
         "allow_2d_voice_fallback": _clean_val(os.environ.get("ALLOW_2D_VOICE_FALLBACK") or sec.get("allow_2d_voice_fallback", "yes")).lower() in ("yes", "true", "1", "on", "si", "sí"),
         "lip_sync_mode": _normalize_lip_sync_mode(os.environ.get("LIP_SYNC_MODE") or sec.get("lip_sync_mode", "chat_only")),
+        "cinematic_dialogue_mode": _normalize_cinematic_dialogue_mode(os.environ.get("CINEMATIC_DIALOGUE_MODE") or sec.get("cinematic_dialogue_mode", "cinematic")),
         "first_sentence_max_words": first_max_words,
         "tts_min_clause_words": tts_min_words,
         "lip_sync_offset_ms": lip_offset_ms,
@@ -587,6 +603,7 @@ def current() -> dict:
                 "fuz_clause_streaming",
                 "allow_2d_voice_fallback",
                 "lip_sync_mode",
+                "cinematic_dialogue_mode",
                 "first_sentence_max_words",
                 "first_sentence_max_words",
                 "tts_min_clause_words",
@@ -755,6 +772,10 @@ def allow_2d_voice_fallback() -> bool:
 
 def lip_sync_mode() -> str:
     return _normalize_lip_sync_mode(str(current().get("lip_sync_mode", "chat_only")))
+
+
+def cinematic_dialogue_mode() -> str:
+    return _normalize_cinematic_dialogue_mode(str(current().get("cinematic_dialogue_mode", "cinematic")))
 
 
 def first_sentence_max_words() -> int:
