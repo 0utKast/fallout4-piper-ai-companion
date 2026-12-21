@@ -1010,7 +1010,7 @@ class LocalVoice:
         ack_ok = False
         next_slot: int | None = None
         try:
-            ack_timeout = 3.20 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
+            ack_timeout = 4.50 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
             if self.lip_driver is not None:
                 ack_ok, next_slot = self.lip_driver.wait_for_say_ack_slot(ack_timeout, self._interrupt_event)
             t_ack = time.monotonic()

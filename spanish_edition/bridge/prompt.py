@@ -998,7 +998,7 @@ def user_message(state: dict, snapshot: dict) -> str:
         )
         lines.append(
             'FORMATO JSON OBLIGATORIO (escribe tu respuesta SIEMPRE dentro de la clave "say"): '
-            '{"say": "<tu respuesta en primera persona como Piper Wright>", "action": "follow", "mood": "optimistic"}'
+            '{"say": "<tu respuesta en primera persona como Piper Wright>", "action": "follow", "mood": "optimistic", "gesture": "warm"}'
         )
         return "\n".join(lines)
 

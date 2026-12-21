@@ -1011,7 +1011,7 @@ def user_message(state: dict, snapshot: dict) -> str:
         )
         lines.append(
             'MANDATORY JSON FORMAT (ALWAYS write your spoken reply inside the "say" key): '
-            '{"say": "<your first-person answer as Piper Wright>", "action": "follow", "mood": "optimistic"}'
+            '{"say": "<your first-person answer as Piper Wright>", "action": "follow", "mood": "optimistic", "gesture": "warm"}'
         )
         return "\n".join(lines)
 

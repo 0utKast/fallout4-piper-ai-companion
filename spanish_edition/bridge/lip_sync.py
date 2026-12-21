@@ -82,9 +82,9 @@ _CINEMATIC_SLOT_FILES = {
 }
 CUE_TO_CINEMATIC_SLOT = {
     "warm": "000008F5_1.fuz",
-    "sarcastic": "000008F6_1.fuz",
-    "angry": "000008F7_1.fuz",
-    "concerned": "000008F8_1.fuz",
+    "sarcastic": "000008F5_1.fuz",
+    "angry": "000008F5_1.fuz",
+    "concerned": "000008F5_1.fuz",
     "expressions": "000008F9_1.fuz",
 }
 
