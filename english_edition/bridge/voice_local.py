@@ -919,7 +919,12 @@ class LocalVoice:
         is_true_fuz = False
         target_slot = None
         direct_cue = ""
-        if prefer_fuz and clause_idx == 1 and trace is not None:
+        _use_cin_slot = (clause_idx == 1) or (
+            clause_idx == 2 and bool(getattr(trace, "_cinematic_retry_clause2", False))
+        )
+        if prefer_fuz and _use_cin_slot and trace is not None:
+            if clause_idx == 2:
+                setattr(trace, "_cinematic_retry_clause2", False)
             raw_cue = str(getattr(trace, "direct_cue", "") or "").strip().lower()
             cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "first_person"
             if raw_cue and cin_mode != "off":
@@ -1015,7 +1020,7 @@ class LocalVoice:
         ack_ok = False
         next_slot: int | None = None
         try:
-            ack_timeout = 5.00 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
+            ack_timeout = 6.00 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
             if self.lip_driver is not None:
                 ack_ok, next_slot = self.lip_driver.wait_for_say_ack_slot(ack_timeout, self._interrupt_event)
             t_ack = time.monotonic()
@@ -1102,6 +1107,8 @@ class LocalVoice:
                                 t_after_check = time.monotonic()
                                 total_wait_ms = int(round((t_after_check - t_retry0) * 1000.0))
                         if not (late_ok or not all_disarmed):
+                            if trace is not None and is_cinematic_target and clause_idx == 1:
+                                setattr(trace, "_cinematic_retry_clause2", True)
                             if trace is not None:
                                 _rtag = " retry=1" if retried else ""
                                 _vb = (

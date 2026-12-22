@@ -37,6 +37,8 @@ Idle IdleThinking = None
 int iTimerVoice = 1
 int iLipSlotIndex = 0
 int iPollStep = 0
+int iPreferredDirectSlot = 6
+int iAltDirectParity = 0
 int iLastAckSlot = 0
 int iLastCue = 0
 int iLastCamMode = 0
@@ -345,6 +347,8 @@ Function UpdateGentleLookAt(Actor akComp, Actor akPlayer)
     endif
     if !bCinematicSessionActive
         akComp.SetRestrained(false)
+    else
+        akComp.SetRestrained(true)
     endif
     float fPlayerHeadingToComp = Math.Abs(akPlayer.GetHeadingAngle(akComp))
     float fAbsCompHeading = Math.Abs(akComp.GetHeadingAngle(akPlayer))
@@ -406,22 +410,47 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
     if !abCombatOrSession
         int iStep = iPollStep
         iPollStep += 1
-        if iPollStep > 5
+        if iPollStep > 3
             iPollStep = 0
         endif
-        if iStep == 1 && DirectWarmCached != None
+        int iTargetDirect = 0
+        if iStep == 1
+            iTargetDirect = iPreferredDirectSlot
+        elseif iStep == 3
+            if iPreferredDirectSlot == 6
+                if iAltDirectParity == 0
+                    iTargetDirect = 5
+                else
+                    iTargetDirect = 9
+                endif
+            elseif iPreferredDirectSlot == 5
+                if iAltDirectParity == 0
+                    iTargetDirect = 6
+                else
+                    iTargetDirect = 9
+                endif
+            else
+                if iAltDirectParity == 0
+                    iTargetDirect = 6
+                else
+                    iTargetDirect = 5
+                endif
+            endif
+            iAltDirectParity = 1 - iAltDirectParity
+        endif
+        if iTargetDirect == 5 && DirectWarmCached != None
             kChosen = DirectWarmCached
             iAckSlot = 5
             iCue = 1
             iCamMode = 2
             bPollDirect = true
-        elseif iStep == 3 && DirectSarcasticCached != None
+        elseif iTargetDirect == 6 && DirectSarcasticCached != None
             kChosen = DirectSarcasticCached
             iAckSlot = 6
             iCue = 6
             iCamMode = 1
             bPollDirect = true
-        elseif iStep == 5 && DirectExprOnlyCached != None
+        elseif iTargetDirect == 9 && DirectExprOnlyCached != None
             kChosen = DirectExprOnlyCached
             iAckSlot = 9
             iCue = 5
@@ -568,6 +597,9 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
                     bSayAckLogged = true
                     Debug.OpenUserLog("PiperCompanionBridge")
                     Debug.TraceUser("PiperCompanionBridge", "[PIPER_SAY_ACK] slot=" + iLastAckSlot + " seq=" + iOurSaySeq + " drv=2 cue=" + iLastCue + " rt=" + fNow)
+                    if iLastAckSlot == 5 || iLastAckSlot == 6 || iLastAckSlot == 9
+                        iPreferredDirectSlot = iLastAckSlot
+                    endif
                     if iLastCue > 0 && !bCinematicSessionActive && !bInCombatNow
                         StartCinematicDialogue(akComp, akPlayer, iLastCue, iLastCamMode, fNow)
                     endif
@@ -600,10 +632,10 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         bSayAckLogged = false
         fLastLipEndRT = fNow
     endif
-    if (bCinematicSessionActive || bCinematicCamActive) && fLastLipEndRT > 0.0 && fNow >= fLastLipEndRT && (fNow - fLastLipEndRT) >= 1.6
+    if (bCinematicSessionActive || bCinematicCamActive) && fLastLipEndRT > 0.0 && fNow >= fLastLipEndRT && (fNow - fLastLipEndRT) >= 3.2
         StopCinematicDialogue(akComp, "done", fNow)
     endif
-    bool bInBurstContinuation = (fLastLipEndRT > 0.0 && fNow >= fLastLipEndRT && (fNow - fLastLipEndRT) < 2.2)
+    bool bInBurstContinuation = (fLastLipEndRT > 0.0 && fNow >= fLastLipEndRT && (fNow - fLastLipEndRT) < 3.5)
     bool bSkipDirectSlots = bInCombatNow || bCinematicSessionActive || bInBurstContinuation
     if bInBurstContinuation
         TriggerSaySlot(akComp, bSkipDirectSlots)
@@ -632,6 +664,10 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
     bOurSayStarted = false
     bSayAckLogged = false
     iPollStep = 0
+    iAltDirectParity = 0
+    if iPreferredDirectSlot != 5 && iPreferredDirectSlot != 6 && iPreferredDirectSlot != 9
+        iPreferredDirectSlot = 6
+    endif
     iLastAckSlot = 0
     iLastCue = 0
     iLastCamMode = 0
