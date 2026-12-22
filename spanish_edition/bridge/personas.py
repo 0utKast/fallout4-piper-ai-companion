@@ -42,7 +42,7 @@ FACTORY_DEFAULTS = {
     "fuz_clause_streaming": "yes",
     "allow_2d_voice_fallback": "yes",
     "lip_sync_mode": "chat_only",
-    "cinematic_dialogue_mode": "cinematic",
+    "cinematic_dialogue_mode": "first_person",
     "first_sentence_max_words": "0",
     "tts_min_clause_words": "3",
     "lip_sync_offset_ms": "180",
@@ -461,6 +461,8 @@ def _normalize_cinematic_dialogue_mode(raw: str) -> str:
         return "off"
     if val in ("1", "expressions", "expr", "expressions_only", "gestures", "gestures_only", "no_camera", "expresiones", "solo_expresiones"):
         return "expressions"
+    if val in ("2", "first_person", "1st_person", "1p", "first_person_focus", "1p_focus", "focus", "pan", "close", "close_focus", "primera_persona", "enfoque_1p"):
+        return "first_person"
     return "cinematic"
 
 
@@ -541,7 +543,7 @@ def load(companion_id: str | None = None) -> dict:
         "fuz_clause_streaming": _clean_val(os.environ.get("FUZ_CLAUSE_STREAMING") or sec.get("fuz_clause_streaming", "yes")).lower() in ("yes", "true", "1", "on", "si", "sí"),
         "allow_2d_voice_fallback": _clean_val(os.environ.get("ALLOW_2D_VOICE_FALLBACK") or sec.get("allow_2d_voice_fallback", "yes")).lower() in ("yes", "true", "1", "on", "si", "sí"),
         "lip_sync_mode": _normalize_lip_sync_mode(os.environ.get("LIP_SYNC_MODE") or sec.get("lip_sync_mode", "chat_only")),
-        "cinematic_dialogue_mode": _normalize_cinematic_dialogue_mode(os.environ.get("CINEMATIC_DIALOGUE_MODE") or sec.get("cinematic_dialogue_mode", "cinematic")),
+        "cinematic_dialogue_mode": _normalize_cinematic_dialogue_mode(os.environ.get("CINEMATIC_DIALOGUE_MODE") or sec.get("cinematic_dialogue_mode", "first_person")),
         "first_sentence_max_words": first_max_words,
         "tts_min_clause_words": tts_min_words,
         "lip_sync_offset_ms": lip_offset_ms,

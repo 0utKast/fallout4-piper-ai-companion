@@ -85,6 +85,7 @@ CUE_TO_CINEMATIC_SLOT = {
     "sarcastic": "000008F5_1.fuz",
     "angry": "000008F5_1.fuz",
     "concerned": "000008F5_1.fuz",
+    "first_person": "000008F6_1.fuz",
     "expressions": "000008F9_1.fuz",
 }
 

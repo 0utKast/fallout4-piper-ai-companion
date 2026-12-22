@@ -39,7 +39,7 @@ int iLipSlotIndex = 0
 int iPollStep = 0
 int iLastAckSlot = 0
 int iLastCue = 0
-bool bLastUseCam = false
+int iLastCamMode = 0
 int iGestureParity = 0
 bool bCinematicSessionActive = false
 bool bCinematicCamActive = false
@@ -198,7 +198,7 @@ Function ClearLookAtIfActive(Actor akComp)
     fLastLookAtStartRT = -999.0
 EndFunction
 
-Function StartCinematicDialogue(Actor akComp, Actor akPlayer, int aiCue, bool abUseCamera, float afNow)
+Function StartCinematicDialogue(Actor akComp, Actor akPlayer, int aiCue, int aiCamMode, float afNow)
     if akComp == None || akPlayer == None
         return
     endif
@@ -208,7 +208,7 @@ Function StartCinematicDialogue(Actor akComp, Actor akPlayer, int aiCue, bool ab
     Keyword kBody = BodyFriendlyKw
     Idle kIdle = IdleYes
 
-    if aiCue == 1 || aiCue == 5
+    if aiCue == 1 || aiCue == 5 || aiCue == 6
         if bRomantic && FaceFlirtingKw != None
             kFace = FaceFlirtingKw
             kBody = BodyFriendlyKw
@@ -282,10 +282,10 @@ Function StartCinematicDialogue(Actor akComp, Actor akPlayer, int aiCue, bool ab
 
     bool bStartedCam = false
     bool bWasThirdPerson = false
-    if abUseCamera && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0
+    if aiCamMode > 0 && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0
         if !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 900.0)
             bWasThirdPerson = akPlayer.GetAnimationVariableBool("bGraphDriven")
-            if !bWasThirdPerson
+            if aiCamMode == 2 && !bWasThirdPerson
                 bReturnToFirstPerson = true
                 Game.ForceThirdPerson()
                 Utility.Wait(0.08)
@@ -301,7 +301,7 @@ Function StartCinematicDialogue(Actor akComp, Actor akPlayer, int aiCue, bool ab
     bCinematicSessionActive = true
     fCinematicStartRT = afNow
     Debug.OpenUserLog("PiperCompanionBridge")
-    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=start cue=" + aiCue + " cam=" + bStartedCam + " was3p=" + bWasThirdPerson + " rt=" + afNow)
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=start cue=" + aiCue + " camMode=" + aiCamMode + " cam=" + bStartedCam + " was3p=" + bWasThirdPerson + " rt=" + afNow)
 EndFunction
 
 Function StopCinematicDialogue(Actor akComp, string asReason, float afNow)
@@ -400,26 +400,32 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
     Topic kChosen = None
     int iAckSlot = 0
     int iCue = 0
-    bool bUseCam = false
+    int iCamMode = 0
 
     bool bPollDirect = false
     if !abCombatOrSession
         int iStep = iPollStep
         iPollStep += 1
-        if iPollStep > 3
+        if iPollStep > 5
             iPollStep = 0
         endif
         if iStep == 1 && DirectWarmCached != None
             kChosen = DirectWarmCached
             iAckSlot = 5
             iCue = 1
-            bUseCam = true
+            iCamMode = 2
             bPollDirect = true
-        elseif iStep == 3 && DirectExprOnlyCached != None
+        elseif iStep == 3 && DirectSarcasticCached != None
+            kChosen = DirectSarcasticCached
+            iAckSlot = 6
+            iCue = 6
+            iCamMode = 1
+            bPollDirect = true
+        elseif iStep == 5 && DirectExprOnlyCached != None
             kChosen = DirectExprOnlyCached
             iAckSlot = 9
             iCue = 5
-            bUseCam = false
+            iCamMode = 0
             bPollDirect = true
         endif
     endif
@@ -439,7 +445,7 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
         endif
         iAckSlot = iLipSlotIndex
         iCue = 0
-        bUseCam = false
+        iCamMode = 0
     endif
 
     if kChosen != None
@@ -447,7 +453,7 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
         bSayAckLogged = false
         iLastAckSlot = iAckSlot
         iLastCue = iCue
-        bLastUseCam = bUseCam
+        iLastCamMode = iCamMode
         fLastOurSayCallRT = Utility.GetCurrentRealTime()
         iOurSaySeq += 1
         akComp.Say(kChosen, None, false, None)
@@ -563,7 +569,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
                     Debug.OpenUserLog("PiperCompanionBridge")
                     Debug.TraceUser("PiperCompanionBridge", "[PIPER_SAY_ACK] slot=" + iLastAckSlot + " seq=" + iOurSaySeq + " drv=2 cue=" + iLastCue + " rt=" + fNow)
                     if iLastCue > 0 && !bCinematicSessionActive && !bInCombatNow
-                        StartCinematicDialogue(akComp, akPlayer, iLastCue, bLastUseCam, fNow)
+                        StartCinematicDialogue(akComp, akPlayer, iLastCue, iLastCamMode, fNow)
                     endif
                 endif
                 bWasAISpeaking = true
@@ -628,7 +634,7 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
     iPollStep = 0
     iLastAckSlot = 0
     iLastCue = 0
-    bLastUseCam = false
+    iLastCamMode = 0
     fLastSafeCheckRT = -999.0
     bSafeCached = false
     sCachedBlockReason = ""

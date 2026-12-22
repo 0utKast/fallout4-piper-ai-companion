@@ -921,9 +921,14 @@ class LocalVoice:
         direct_cue = ""
         if prefer_fuz and clause_idx == 1 and trace is not None:
             raw_cue = str(getattr(trace, "direct_cue", "") or "").strip().lower()
-            cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic"
+            cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "first_person"
             if raw_cue and cin_mode != "off":
-                direct_cue = "expressions" if cin_mode == "expressions" else raw_cue
+                if cin_mode == "expressions":
+                    direct_cue = "expressions"
+                elif cin_mode == "first_person":
+                    direct_cue = "first_person"
+                else:
+                    direct_cue = raw_cue
                 target_slot = CUE_TO_CINEMATIC_SLOT.get(direct_cue)
         if self.lip_driver is not None:
             dur_s, is_true_fuz = self.lip_driver.start_clause_lipsync(
@@ -1010,7 +1015,7 @@ class LocalVoice:
         ack_ok = False
         next_slot: int | None = None
         try:
-            ack_timeout = 4.50 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
+            ack_timeout = 5.00 if is_cinematic_target else (2.80 if clause_idx > 1 else 2.50)
             if self.lip_driver is not None:
                 ack_ok, next_slot = self.lip_driver.wait_for_say_ack_slot(ack_timeout, self._interrupt_event)
             t_ack = time.monotonic()
