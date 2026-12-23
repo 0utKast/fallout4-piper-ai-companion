@@ -80,12 +80,16 @@ _CINEMATIC_SLOT_FILES = {
     8: "000008F8_1.fuz",
     9: "000008F9_1.fuz",
 }
+_SCENE_AUDIO_SLOT = "00000911_1.fuz"
+_SCENE_TRIGGER_SLOT = "000008F5_1.fuz"
 CUE_TO_CINEMATIC_SLOT = {
     "warm": "000008F5_1.fuz",
     "sarcastic": "000008F5_1.fuz",
     "angry": "000008F5_1.fuz",
     "concerned": "000008F5_1.fuz",
-    "first_person": "000008F6_1.fuz",
+    "cinematic": "000008F5_1.fuz",
+    "scene": "000008F5_1.fuz",
+    "first_person": "000008F5_1.fuz",
     "expressions": "000008F9_1.fuz",
 }
 
@@ -1045,12 +1049,103 @@ def _write_zero_fuz_to_all_slots(zero_fuz: bytes) -> bool:
     return all_ok
 
 
+def stage_scene_dialogue(
+    dur_s: float,
+    wav_bytes: bytes | None = None,
+    spoken_text: str = "",
+    prefer_true_fuz: bool = True,
+    prebuilt_payload: tuple[bytes | None, bool] | None = None,
+) -> tuple[bool, bool]:
+    """Stages the full merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.10s` silent
+    trigger `.fuz` into `000008F5_1.fuz` (while disarming all other slots in `_ALL_SLOTS`).
+
+    The auto-disarm worker only clears `_ALL_SLOTS` (including `000008F5_1.fuz`), never `00000911_1.fuz`,
+    so Fallout 4's native `SCEN` reads the intact merged audio from start to finish.
+    """
+    global _SPEECH_SEQ, _ACTIVE_SPEECH_UNTIL
+    vdirs = _find_all_voice_dirs()
+    if not vdirs:
+        return False, False
+
+    zero_fuz = _build_zero_lip_fuz()
+    trigger_fuz = _build_orient_lip_fuz(1.10)
+    if not trigger_fuz:
+        return False, False
+
+    with _STAGE_LOCK:
+        _SPEECH_SEQ += 1
+        _ACTIVE_SPEECH_UNTIL = time.monotonic() + max(0.5, float(dur_s)) + 0.45
+        if prebuilt_payload is not None and prebuilt_payload[0]:
+            src_bytes, has_embedded_audio = prebuilt_payload
+        else:
+            src_bytes, has_embedded_audio = build_fuz_payload_bytes(
+                dur_s, wav_bytes=wav_bytes, spoken_text=spoken_text, prefer_true_fuz=prefer_true_fuz
+            )
+        if not src_bytes:
+            return False, False
+
+        written_scene = 0
+        written_trig = 0
+        missed_pairs: list[tuple[Path, bytes, bool]] = []
+        for vdir in vdirs:
+            try:
+                vdir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                continue
+            scene_dst = vdir / _SCENE_AUDIO_SLOT
+            try:
+                scene_dst.write_bytes(src_bytes)
+                written_scene += 1
+            except OSError:
+                missed_pairs.append((scene_dst, src_bytes, True))
+            for slot in _ALL_SLOTS:
+                dst = vdir / slot
+                if slot == _SCENE_TRIGGER_SLOT:
+                    try:
+                        dst.write_bytes(trigger_fuz)
+                        written_trig += 1
+                    except OSError:
+                        missed_pairs.append((dst, trigger_fuz, False))
+                elif zero_fuz:
+                    try:
+                        dst.write_bytes(zero_fuz)
+                    except OSError:
+                        pass
+        if missed_pairs:
+            for retry_delay in (0.025, 0.055):
+                time.sleep(retry_delay)
+                still_missed: list[tuple[Path, bytes, bool]] = []
+                for dst, payload_b, is_sc in missed_pairs:
+                    try:
+                        dst.write_bytes(payload_b)
+                        if is_sc:
+                            written_scene += 1
+                        else:
+                            written_trig += 1
+                    except OSError:
+                        still_missed.append((dst, payload_b, is_sc))
+                missed_pairs = still_missed
+                if not missed_pairs:
+                    break
+        ok_written = written_scene > 0 and written_trig > 0
+        emb_ok = bool(ok_written and has_embedded_audio)
+        seq_for_disarm = _SPEECH_SEQ
+    if emb_ok:
+        _schedule_auto_disarm(seq_for_disarm, 1.25)
+    return ok_written, emb_ok
+
+
 def disarm_inactive_voice_slots(playing_slot_idx: int) -> None:
-    """Disarms all slots except the actively playing slot (normal `0..3` or cinematic `5..9`)."""
+    """Disarms all slots except the actively playing slot (normal `0..3` or cinematic `6..9`).
+    When `playing_slot_idx == 5` (native Scene trigger), disarms ALL `_ALL_SLOTS` including
+    `000008F5_1.fuz` while leaving `00000911_1.fuz` intact for the active `SCEN`.
+    """
     zero_fuz = _build_zero_lip_fuz()
     if not zero_fuz:
         return
-    if playing_slot_idx in _CINEMATIC_SLOT_FILES:
+    if playing_slot_idx == 5:
+        keep_slot = None
+    elif playing_slot_idx in _CINEMATIC_SLOT_FILES:
         keep_slot = _CINEMATIC_SLOT_FILES[playing_slot_idx]
     else:
         keep_idx = int(playing_slot_idx) % len(_ACTIVE_SLOTS)
@@ -1060,7 +1155,7 @@ def disarm_inactive_voice_slots(playing_slot_idx: int) -> None:
             if not vdir.is_dir():
                 continue
             for slot in _ALL_SLOTS:
-                if slot == keep_slot:
+                if keep_slot is not None and slot == keep_slot:
                     continue
                 try:
                     (vdir / slot).write_bytes(zero_fuz)
@@ -1069,10 +1164,10 @@ def disarm_inactive_voice_slots(playing_slot_idx: int) -> None:
 
 
 def stop_lipsync() -> bool:
-    """Disarms all 5 voice slots (`000008F0_1.fuz`..`000008F4_1.fuz`) with the `0.046s` (46ms) 0-viseme `lip_silent.fuz`
-    and removes any legacy FX trigger files so Piper never loops or re-triggers after speech finishes.
+    """Disarms all loose voice slots (`000008F0_1.fuz`..`000008F9_1.fuz` plus Scene slot `00000911_1.fuz`)
+    with the `0.046s` (46ms) 0-viseme `lip_silent.fuz` and removes any legacy FX trigger files.
 
-    Returns True iff all 5 active `.fuz` slots were synchronously overwritten without a file-in-use lock.
+    Returns True iff all active `.fuz` slots were synchronously overwritten without a file-in-use lock.
     """
     for fxd in _find_all_fx_trigger_dirs():
         for fn in ("ai_lip_active.wav", "ai_lip_active.xwm"):
@@ -1092,6 +1187,12 @@ def stop_lipsync() -> bool:
         _ACTIVE_SPEECH_UNTIL = 0.0
         seq_snap = _SPEECH_SEQ
         all_ok = _write_zero_fuz_to_all_slots(zero_fuz)
+        for vdir in _find_all_voice_dirs():
+            try:
+                vdir.mkdir(parents=True, exist_ok=True)
+                (vdir / _SCENE_AUDIO_SLOT).write_bytes(zero_fuz)
+            except OSError:
+                all_ok = False
 
     if not all_ok:
         def _retry_disarm(expected_seq: int, payload: bytes) -> None:
@@ -1100,7 +1201,13 @@ def stop_lipsync() -> bool:
                 with _STAGE_LOCK:
                     if _SPEECH_SEQ != expected_seq:
                         return
-                    if _write_zero_fuz_to_all_slots(payload):
+                    ok_all = _write_zero_fuz_to_all_slots(payload)
+                    for vdir in _find_all_voice_dirs():
+                        try:
+                            (vdir / _SCENE_AUDIO_SLOT).write_bytes(payload)
+                        except OSError:
+                            ok_all = False
+                    if ok_all:
                         return
 
         threading.Thread(target=_retry_disarm, args=(seq_snap, zero_fuz), daemon=True).start()
@@ -1581,7 +1688,7 @@ class FalloutLipSyncDriver:
                 vdir.mkdir(parents=True, exist_ok=True)
             except OSError:
                 continue
-            for slot_name in _ALL_SLOTS:
+            for slot_name in (*_ALL_SLOTS, _SCENE_AUDIO_SLOT):
                 dst = vdir / slot_name
                 try:
                     dst.write_bytes(zero_fuz)
@@ -1671,6 +1778,74 @@ class FalloutLipSyncDriver:
         self.last_build_info["staged_ok"] = bool(staged_ok)
         self.last_build_info["true_fuz"] = bool(has_embedded_audio)
         self._last_target_slot = target_slot
+        self._last_is_scene = False
+        if staged_ok and has_embedded_audio and prebuilt_payload is not None and prebuilt_payload[0]:
+            self._last_staged_fuz = (prebuilt_payload[0], float(dur_s))
+        else:
+            self._last_staged_fuz = None
+        return dur_s, has_embedded_audio
+
+    def start_scene_dialogue(
+        self,
+        wav_bytes: bytes,
+        text: str = "",
+        prefer_true_fuz: bool = True,
+        prebuilt_payload: tuple[bytes | None, bool] | None = None,
+        fast_lip: bool = False,
+    ) -> tuple[float, bool]:
+        """Stages a merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.10s` silent trigger
+        into `000008F5_1.fuz`."""
+        dur_s = wav_duration_seconds(wav_bytes)
+        if dur_s < 0.15:
+            return 0.0, False
+        in_menu_now = self.is_in_menu_active()
+        if in_menu_now:
+            self._ack_log_offsets = {}
+            self.last_build_info = {
+                "lip_mode": "skipped_in_menu",
+                "build_ms": 0,
+                "xwm_ok": False,
+                "fuz_bytes": 0,
+                "stage_ms": 0,
+                "staged_ok": False,
+                "true_fuz": False,
+            }
+            return dur_s, False
+        effective_prefer_fuz = bool(prefer_true_fuz and not in_menu_now)
+        if prebuilt_payload is None or not prebuilt_payload[0]:
+            src_b, has_emb, meta = build_fuz_payload_with_meta(
+                dur_s,
+                wav_bytes=wav_bytes,
+                spoken_text=text,
+                prefer_true_fuz=effective_prefer_fuz,
+                fast_lip=bool(fast_lip),
+            )
+            self.last_build_info = dict(meta)
+            prebuilt_payload = (src_b, has_emb)
+        elif not self.last_build_info:
+            self.last_build_info = {
+                "lip_mode": "prebuilt",
+                "build_ms": 0,
+                "xwm_ok": bool(prebuilt_payload[1]),
+                "fuz_bytes": len(prebuilt_payload[0]),
+            }
+        if effective_prefer_fuz:
+            self.snapshot_ack_offsets()
+        else:
+            self._ack_log_offsets = {}
+        t_stage0 = time.perf_counter()
+        staged_ok, has_embedded_audio = stage_scene_dialogue(
+            dur_s,
+            wav_bytes=wav_bytes,
+            spoken_text=text,
+            prefer_true_fuz=effective_prefer_fuz,
+            prebuilt_payload=prebuilt_payload,
+        )
+        self.last_build_info["stage_ms"] = int(round((time.perf_counter() - t_stage0) * 1000.0))
+        self.last_build_info["staged_ok"] = bool(staged_ok)
+        self.last_build_info["true_fuz"] = bool(has_embedded_audio)
+        self._last_target_slot = _SCENE_TRIGGER_SLOT
+        self._last_is_scene = True
         if staged_ok and has_embedded_audio and prebuilt_payload is not None and prebuilt_payload[0]:
             self._last_staged_fuz = (prebuilt_payload[0], float(dur_s))
         else:
@@ -1683,12 +1858,19 @@ class FalloutLipSyncDriver:
             return False
         fuz_bytes, dur_s = self._last_staged_fuz
         self.snapshot_ack_offsets()
-        staged_ok, has_emb = stage_lipsync_or_fuz(
-            dur_s,
-            prefer_true_fuz=True,
-            prebuilt_payload=(fuz_bytes, True),
-            target_slot=getattr(self, "_last_target_slot", None),
-        )
+        if getattr(self, "_last_is_scene", False):
+            staged_ok, has_emb = stage_scene_dialogue(
+                dur_s,
+                prefer_true_fuz=True,
+                prebuilt_payload=(fuz_bytes, True),
+            )
+        else:
+            staged_ok, has_emb = stage_lipsync_or_fuz(
+                dur_s,
+                prefer_true_fuz=True,
+                prebuilt_payload=(fuz_bytes, True),
+                target_slot=getattr(self, "_last_target_slot", None),
+            )
         return bool(staged_ok and has_emb)
 
     def stop_lipsync(self, immediate: bool = False) -> bool:

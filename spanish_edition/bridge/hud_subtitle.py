@@ -786,9 +786,9 @@ class SubtitleHUD:
                 _focus_entry()
 
             def _cycle_cinematic_mode() -> None:
-                order = ("first_person", "cinematic", "expressions", "off")
+                order = ("cinematic", "expressions", "off")
                 cur_cm = personas.cinematic_dialogue_mode()
-                nxt = order[(order.index(cur_cm) + 1) % len(order)] if cur_cm in order else "first_person"
+                nxt = order[(order.index(cur_cm) + 1) % len(order)] if cur_cm in order else "cinematic"
                 try:
                     personas.save_user_override("cinematic_dialogue_mode", nxt)
                 except Exception:
@@ -2203,7 +2203,7 @@ class SubtitleHUD:
                             fg="#08110B",
                             bg="#26FF7E",
                         )
-                    cm_cur = personas._normalize_cinematic_dialogue_mode(str(cfg_s.get("cinematic_dialogue_mode", "first_person")))
+                    cm_cur = personas._normalize_cinematic_dialogue_mode(str(cfg_s.get("cinematic_dialogue_mode", "cinematic")))
                     if cm_cur == "expressions":
                         s_btn_cin_mode.config(
                             text=" 🎭 Respuestas Directas: SOLO EXPRESIONES (Caras y Gestos, Cámara Libre) ",
@@ -2216,15 +2216,9 @@ class SubtitleHUD:
                             fg="#FFD54F",
                             bg="#13261A",
                         )
-                    elif cm_cur == "cinematic":
-                        s_btn_cin_mode.config(
-                            text=" 🎬 Respuestas Directas: 3.ª PERSONA SOBRE HOMBRO (Auto 1.ª->3.ª->1.ª P + Gestos) ",
-                            fg="#08110B",
-                            bg="#69F0AE",
-                        )
                     else:
                         s_btn_cin_mode.config(
-                            text=" 🎯 Respuestas Directas: ENFOQUE 1.ª PERSONA (Giro Suave + Gestos, Sin Salto 3.ª P) ",
+                            text=" 🎬 Respuestas Directas: ESCENA CINEMÁTICA (Cámara de Diálogo Nativa + Expresiones) ",
                             fg="#08110B",
                             bg="#26FF7E",
                         )

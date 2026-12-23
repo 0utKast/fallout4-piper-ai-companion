@@ -681,6 +681,105 @@ def _boost_wav_for_3d_distance(
     return header + out_pcm, round(gain, 2)
 
 
+def _concat_wav_pcm16(wav_list: list[bytes], pause_ms: int = 110) -> bytes | None:
+    """Concatenates one or more PCM16 WAV buffers into a single continuous RIFF/WAVE PCM16 stream
+    with `pause_ms` ms of natural silence between segments (resampling cleanly if rates ever differ)."""
+    valid = [w for w in (wav_list or []) if w]
+    if not valid:
+        return None
+    if len(valid) == 1:
+        return valid[0]
+
+    parsed_first = _parse_wav_pcm16(valid[0])
+    if parsed_first is None:
+        return valid[0]
+    first_pcm, target_ch, target_sr = parsed_first
+    if target_sr <= 0 or target_ch <= 0:
+        return valid[0]
+
+    pause_frames = max(0, int(round(target_sr * (max(0, int(pause_ms)) / 1000.0))))
+    silence_bytes = b"\x00" * (pause_frames * target_ch * 2)
+    chunks: list[bytes] = [first_pcm]
+
+    for wav_b in valid[1:]:
+        p = _parse_wav_pcm16(wav_b)
+        if p is None:
+            continue
+        pcm_b, ch, sr = p
+        if not pcm_b or sr <= 0 or ch <= 0:
+            continue
+        if ch != target_ch or sr != target_sr:
+            if np is not None:
+                arr = np.frombuffer(pcm_b[: (len(pcm_b) // 2) * 2], dtype="<i2")
+                if ch > 1:
+                    arr = arr.reshape(-1, ch)
+                    if target_ch == 1:
+                        arr = arr[:, 0]
+                    elif ch == 1:
+                        arr = np.repeat(arr, target_ch, axis=1)
+                    else:
+                        arr = arr[:, :target_ch]
+                elif target_ch > 1:
+                    arr = np.repeat(arr[:, None], target_ch, axis=1)
+                if sr != target_sr and arr.shape[0] > 0:
+                    ratio = float(target_sr) / float(sr)
+                    out_len = max(1, int(round(arr.shape[0] * ratio)))
+                    idx = np.minimum(
+                        arr.shape[0] - 1,
+                        (np.arange(out_len, dtype=np.float64) / ratio).astype(np.int64),
+                    )
+                    arr = arr[idx]
+                pcm_b = arr.astype("<i2").tobytes()
+            else:
+                samp = array("h")
+                samp.frombytes(pcm_b[: (len(pcm_b) // 2) * 2])
+                if sys.byteorder != "little":
+                    samp.byteswap()
+                if ch != target_ch:
+                    if target_ch == 1:
+                        samp = array("h", samp[0::ch])
+                    else:
+                        expanded = array("h")
+                        for i in range(0, len(samp), ch):
+                            s0 = samp[i]
+                            for _ in range(target_ch):
+                                expanded.append(s0)
+                        samp = expanded
+                if sr != target_sr and len(samp) >= target_ch:
+                    in_frames = len(samp) // target_ch
+                    ratio = float(target_sr) / float(sr)
+                    out_frames = max(1, int(round(in_frames * ratio)))
+                    rs = array("h")
+                    for fi in range(out_frames):
+                        src_fi = min(in_frames - 1, int(fi / ratio))
+                        base = src_fi * target_ch
+                        rs.extend(samp[base : base + target_ch])
+                    samp = rs
+                if sys.byteorder != "little":
+                    samp.byteswap()
+                pcm_b = samp.tobytes()
+        if silence_bytes:
+            chunks.append(silence_bytes)
+        chunks.append(pcm_b)
+
+    out_pcm = b"".join(chunks)
+    block_align = target_ch * 2
+    header = b"RIFF" + struct.pack("<I", 36 + len(out_pcm)) + b"WAVE"
+    header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, target_ch, target_sr, target_sr * block_align, block_align, 16)
+    header += b"data" + struct.pack("<I", len(out_pcm))
+    return header + out_pcm
+
+
+def _should_merge_scene_direct_reply(prefer_fuz: bool, trace) -> bool:
+    """True when a direct reply should be merged into a single continuous `.fuz` for the native `SCEN`."""
+    if not prefer_fuz or trace is None:
+        return False
+    if not str(getattr(trace, "direct_cue", "") or "").strip():
+        return False
+    cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic"
+    return cin_mode == "cinematic"
+
+
 class LocalVoice:
     def __init__(self, enabled: bool | None = None, voice_name: str | None = None):
         cfg = personas.current()
@@ -917,6 +1016,7 @@ class LocalVoice:
         is_true_fuz = False
         target_slot = None
         direct_cue = ""
+        use_native_scene = False
         _use_cin_slot = (clause_idx == 1) or (
             clause_idx == 2 and bool(getattr(trace, "_cinematic_retry_clause2", False))
         )
@@ -924,29 +1024,43 @@ class LocalVoice:
             if clause_idx == 2:
                 setattr(trace, "_cinematic_retry_clause2", False)
             raw_cue = str(getattr(trace, "direct_cue", "") or "").strip().lower()
-            cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "first_person"
+            cin_mode = personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic"
             if raw_cue and cin_mode != "off":
                 if cin_mode == "expressions":
                     direct_cue = "expressions"
-                elif cin_mode == "first_person":
-                    direct_cue = "first_person"
+                    target_slot = CUE_TO_CINEMATIC_SLOT.get(direct_cue)
                 else:
-                    direct_cue = raw_cue
-                target_slot = CUE_TO_CINEMATIC_SLOT.get(direct_cue)
+                    direct_cue = "scene"
+                    use_native_scene = hasattr(self.lip_driver, "start_scene_dialogue")
+                    target_slot = CUE_TO_CINEMATIC_SLOT.get(direct_cue)
         if self.lip_driver is not None:
-            dur_s, is_true_fuz = self.lip_driver.start_clause_lipsync(
-                wav_bytes,
-                text=clause_txt,
-                prefer_true_fuz=prefer_fuz,
-                prebuilt_payload=prebuilt,
-                fast_lip=_use_waveform_lip(trace),
-                **({"target_slot": target_slot} if target_slot else {}),
-            )
+            if use_native_scene:
+                dur_s, is_true_fuz = self.lip_driver.start_scene_dialogue(
+                    wav_bytes,
+                    text=clause_txt,
+                    prefer_true_fuz=True,
+                    prebuilt_payload=prebuilt,
+                    fast_lip=_use_waveform_lip(trace),
+                )
+            else:
+                dur_s, is_true_fuz = self.lip_driver.start_clause_lipsync(
+                    wav_bytes,
+                    text=clause_txt,
+                    prefer_true_fuz=prefer_fuz,
+                    prebuilt_payload=prebuilt,
+                    fast_lip=_use_waveform_lip(trace),
+                    **({"target_slot": target_slot} if target_slot else {}),
+                )
             if trace is not None:
                 bi = getattr(self.lip_driver, "last_build_info", None) or {}
                 if prebuilt is None and bi and bi.get("lip_mode") != "skipped_in_menu":
                     self._emit_fuz_build_diag(trace, clause_idx, clause_total)
-                _cin_tag = f" cue={direct_cue} slot_target={target_slot}" if target_slot else ""
+                if use_native_scene:
+                    _cin_tag = " cue=scene slot_target=00000911_1.fuz trigger=000008F5_1.fuz"
+                elif target_slot:
+                    _cin_tag = f" cue={direct_cue} slot_target={target_slot}"
+                else:
+                    _cin_tag = ""
                 diag_log.emit(
                     "10.FUZ_STAGE",
                     (
@@ -1186,7 +1300,7 @@ class LocalVoice:
             while True:
                 if self._interrupt_event.is_set():
                     break
-                tail_margin = 0.16
+                tail_margin = 0.30 if (is_cinematic_target and playing_slot == 5) else 0.16
                 deadline = t_say_est + dur_s + tail_margin
                 rem = deadline - time.monotonic()
                 if rem <= 0.0:
@@ -2157,6 +2271,45 @@ class LocalVoice:
         def producer():
             nonlocal ttfa_ms
             try:
+                if _should_merge_scene_direct_reply(prefer_fuz, trace):
+                    wav_parts: list[bytes] = []
+                    text_parts: list[str] = []
+                    for idx, clause in enumerate(clauses):
+                        if self._interrupt_event.is_set():
+                            break
+                        t_s0 = time.perf_counter()
+                        if trace is not None:
+                            diag_log.emit(
+                                "7.TTS_START",
+                                f"backend={'koboldcpp' if self.use_kobold_tts else 'kokoro'} clause={idx + 1}/{n_total} chars={len(clause)} text={clause!r}",
+                                trace=trace,
+                            )
+                        wav_bytes = self._synthesize_single_clause(clause, gain=gain, trace=trace)
+                        if wav_bytes and not self._interrupt_event.is_set():
+                            if trace is not None:
+                                _pk, _rms = _wav_pcm_stats(wav_bytes)
+                                diag_log.emit(
+                                    "8.TTS_DONE",
+                                    f"clause={idx + 1}/{n_total} synth_ms={int(round((time.perf_counter() - t_s0) * 1000.0))} wav_dur_s={wav_duration_seconds(wav_bytes):.2f} peak={_pk} rms={_rms:.4f}",
+                                    trace=trace,
+                                )
+                            wav_parts.append(wav_bytes)
+                            text_parts.append(clause)
+                    if wav_parts and not self._interrupt_event.is_set():
+                        merged_wav = _concat_wav_pcm16(wav_parts, pause_ms=110) or wav_parts[0]
+                        full_text = " ".join(text_parts)
+                        merged_wav, _boost = _boost_wav_for_3d_distance(merged_wav, distance_m, self.volume)
+                        prebuilt = None
+                        if self.lip_driver is not None:
+                            _, fuz_b, has_emb = self.lip_driver.prepare_clause_payload(
+                                merged_wav, text=full_text, prefer_true_fuz=True, fast_lip=_use_waveform_lip(trace)
+                            )
+                            if fuz_b:
+                                prebuilt = (fuz_b, has_emb)
+                            self._emit_fuz_build_diag(trace, 1, 1)
+                        ttfa_ms = (time.perf_counter() - t0) * 1000.0
+                        local_q.put((merged_wav, full_text, True, prebuilt, trace, 1, 1))
+                    return
                 for idx, clause in enumerate(clauses):
                     if self._interrupt_event.is_set():
                         break
@@ -2249,6 +2402,49 @@ class LocalVoice:
                 dist_factor = 1.0 if (prefer_fuz or distance_m <= 8.0) else max(0.25, 1.0 - 0.75 * (distance_m - 8.0) / 32.0)
                 gain = self.volume * dist_factor
                 n_total = len(clauses)
+                if _should_merge_scene_direct_reply(prefer_fuz, trace):
+                    wav_parts: list[bytes] = []
+                    text_parts: list[str] = []
+                    for idx, clause in enumerate(clauses):
+                        if self._interrupt_event.is_set():
+                            break
+                        try:
+                            t_s0 = time.perf_counter()
+                            if trace is not None:
+                                diag_log.emit(
+                                    "7.TTS_START",
+                                    f"backend={'koboldcpp' if self.use_kobold_tts else 'kokoro'} clause={idx + 1}/{n_total} chars={len(clause)} text={clause!r}",
+                                    trace=trace,
+                                )
+                            wav_bytes = self._synthesize_single_clause(clause, gain=gain, trace=trace)
+                            if wav_bytes and not self._interrupt_event.is_set():
+                                if trace is not None:
+                                    _pk, _rms = _wav_pcm_stats(wav_bytes)
+                                    diag_log.emit(
+                                        "8.TTS_DONE",
+                                        f"clause={idx + 1}/{n_total} synth_ms={int(round((time.perf_counter() - t_s0) * 1000.0))} wav_dur_s={wav_duration_seconds(wav_bytes):.2f} peak={_pk} rms={_rms:.4f}",
+                                        trace=trace,
+                                    )
+                                wav_parts.append(wav_bytes)
+                                text_parts.append(clause)
+                            elif not wav_bytes and self.use_kobold_tts and time.monotonic() < self._kobold_tts_down_until:
+                                break
+                        except Exception as e:
+                            print(f"[LocalVoice] Error de síntesis: {e}", flush=True)
+                    if wav_parts and not self._interrupt_event.is_set():
+                        merged_wav = _concat_wav_pcm16(wav_parts, pause_ms=110) or wav_parts[0]
+                        full_text = " ".join(text_parts)
+                        merged_wav, _boost = _boost_wav_for_3d_distance(merged_wav, distance_m, self.volume)
+                        prebuilt = None
+                        if self.lip_driver is not None:
+                            _, fuz_b, has_emb = self.lip_driver.prepare_clause_payload(
+                                merged_wav, text=full_text, prefer_true_fuz=True, fast_lip=_use_waveform_lip(trace)
+                            )
+                            if fuz_b:
+                                prebuilt = (fuz_b, has_emb)
+                            self._emit_fuz_build_diag(trace, 1, 1)
+                        self._play_queue.put((merged_wav, full_text, True, prebuilt, trace, 1, 1))
+                    continue
                 for idx, clause in enumerate(clauses):
                     if self._interrupt_event.is_set():
                         break

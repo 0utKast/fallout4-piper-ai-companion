@@ -471,9 +471,85 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
     )
     q_children_grup = b"GRUP" + struct.pack("<IIIII", 24 + len(q_children), 0x01000800, 10, 0, 0) + q_children
 
+    # v2.5.0: Nueva misión Start Game Enabled (0x01000802) con Alias_Piper no reservado
+    # y SCEN nativa de 1 fase sin rueda de diálogo (0x01000920) -> DIAL (0x01000910) -> INFO (0x01000911).
+    # Al vivir en una misión nueva, las partidas guardadas (.fos) la inicializan sin reiniciar 0800/0801.
+    sq_subs = (
+        pack_zstr("EDID", "PiperCinematicSceneQuest")
+        + pack_zstr("FULL", "Piper Wright — Controlador Nativo de Escenas de Diálogo")
+        + pack_sub("DNAM", bytes.fromhex("01015f000000000007000000"))
+        + pack_sub("NEXT", b"")
+        + pack_sub("ANAM", struct.pack("<I", 1))
+        + pack_sub("ALST", struct.pack("<I", 0))
+        + pack_zstr("ALID", "Alias_Piper")
+        + pack_sub("FNAM", struct.pack("<I", 0x0000008A))  # Optional | AllowDisabled | AllowReserved
+        + pack_sub("ALUA", struct.pack("<I", 0x00002F1E))  # EncPiper unique actor
+        + pack_sub("VTCK", struct.pack("<I", 0))
+        + pack_sub("ALED", b"")
+    )
+    scene_qust_rec = pack_record("QUST", 0x01000802, sq_subs)
+
+    ctda_piper_scen = bytes.fromhex("001d000a0000803f4800b9261e2f0000000000000000000000000000ffffffff")
+    sc_dial_subs = (
+        pack_sub("PNAM", struct.pack("<f", 50.0))
+        + pack_sub("QNAM", struct.pack("<I", 0x01000802))
+        + pack_sub("DATA", bytes.fromhex("00021000"))
+        + pack_sub("SNAM", b"SCEN")
+        + pack_sub("TIFC", struct.pack("<I", 1))
+    )
+    sc_dial_rec = pack_record("DIAL", 0x01000910, sc_dial_subs, fver=111, v2=1)
+    sc_trda = struct.pack("<I", 0xFFFFFFFF) + bytes.fromhex("0100000000010000ffffffffffffffff")
+    sc_info_subs = (
+        pack_sub("ENAM", struct.pack("<I", 0))
+        + pack_sub("TRDA", sc_trda)
+        + pack_zstr("NAM1", "")
+        + pack_sub("NAM2", b"\x00")
+        + pack_sub("NAM3", b"\x00")
+        + pack_sub("NAM4", b"\x00")
+        + pack_sub("NAM9", bytes.fromhex("80569e67949fcf01"))
+        + pack_sub("CTDA", ctda_piper_scen)
+        + pack_sub("ONAM", struct.pack("<I", 0x0010F216))  # SOMDialogue3D4000
+        + pack_sub("NAM0", b"\x00")
+        + pack_sub("INAM", struct.pack("<I", 1))
+    )
+    sc_info_rec = pack_record("INFO", 0x01000911, sc_info_subs, fver=131, v2=3)
+    sc_dial_grup = b"GRUP" + struct.pack("<IIIII", 24 + len(sc_info_rec), 0x01000910, 7, 0, 0) + sc_info_rec
+
+    sc_subs = (
+        pack_zstr("EDID", "PiperDirectReplyScene")
+        + pack_sub("FNAM", struct.pack("<I", 0x00000024))  # StopOnQuestEnd | Interruptable; PlayerDialogue OFF
+        + pack_sub("HNAM", b"")
+        + pack_sub("NAM0", b"\x00")
+        + pack_sub("NEXT", b"")
+        + pack_sub("NEXT", b"")
+        + pack_sub("WNAM", struct.pack("<I", 350))
+        + pack_sub("HNAM", b"")
+        + pack_sub("ALID", struct.pack("<I", 0))
+        + pack_sub("LNAM", struct.pack("<I", 0))
+        + pack_sub("DNAM", struct.pack("<I", 0x0000000A))
+        + pack_sub("ANAM", struct.pack("<H", 0))  # Action type 0: Dialogue
+        + pack_sub("NAM0", b"\x00")
+        + pack_sub("ALID", struct.pack("<I", 0))
+        + pack_sub("INAM", struct.pack("<I", 1))
+        + pack_sub("FNAM", struct.pack("<I", 0x00028000))  # Camera Speaker Target | Headtrack Player
+        + pack_sub("SNAM", struct.pack("<I", 0))
+        + pack_sub("ENAM", struct.pack("<I", 0))
+        + pack_sub("DATA", struct.pack("<I", 0x01000910))
+        + pack_sub("DMAX", struct.pack("<f", 10.0))
+        + pack_sub("DMIN", struct.pack("<f", 1.0))
+        + pack_sub("ANAM", b"")
+        + pack_sub("PNAM", struct.pack("<I", 0x01000802))
+        + pack_sub("INAM", struct.pack("<I", 1))
+        + pack_sub("VNAM", struct.pack("<4I", 3, 3, 3, 3))
+        + pack_sub("XNAM", struct.pack("<I", 0))
+    )
+    sc_rec = pack_record("SCEN", 0x01000920, sc_subs, fver=131, v2=3)
+    sq_children = sc_dial_rec + sc_dial_grup + sc_rec
+    sq_children_grup = b"GRUP" + struct.pack("<IIIII", 24 + len(sq_children), 0x01000802, 10, 0, 0) + sq_children
+
     grup_qust = pack_grup_top(
         b"QUST",
-        qust_rec + q_children_grup + voice_qust_rec,
+        qust_rec + q_children_grup + voice_qust_rec + scene_qust_rec + sq_children_grup,
     )
 
     sndr_lip_subs = (
@@ -511,7 +587,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
 
     total_items = count_esp_items(all_grups, 0, len(all_grups))
     tes4_subs = (
-        pack_sub("HEDR", struct.pack("<fII", 1.0, total_items, 0x00000920))
+        pack_sub("HEDR", struct.pack("<fII", 1.0, total_items, 0x00000940))
         + pack_zstr("CNAM", "OutKast & Antigravity")
         + pack_zstr(
             "SNAM",

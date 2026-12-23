@@ -1255,6 +1255,12 @@ def process_snapshot(
             and float(dist) <= 12.0
             and (personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic") != "off"
         )
+        use_scene_merge = bool(
+            is_direct_cin_eligible
+            and use_ingame_fuz
+            and (personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic") == "cinematic"
+        )
+        can_stream_voice_live = can_stream_voice_live and not use_scene_merge
 
         def _on_clause(clause: str) -> None:
             nonlocal voice_dispatched_live, voice_first_clause_s
