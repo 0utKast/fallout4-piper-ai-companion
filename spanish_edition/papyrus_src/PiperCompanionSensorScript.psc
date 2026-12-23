@@ -433,8 +433,11 @@ Function UpdateGentleSpeechLookAt(Actor akComp, Actor akPlayer)
         ClearCompanionLookAtIfActive(akComp)
         return
     endif
-    ; Never call SetAngle or SetRestrained(true): let Piper's native AI package walk/turn naturally without fighting engine locomotion
-    akComp.SetRestrained(false)
+    ; Never call SetAngle or SetRestrained(true): sanitize restraint once and let Piper's native AI turn naturally
+    if !bRestraintSanitized
+        akComp.SetRestrained(false)
+        bRestraintSanitized = true
+    endif
     float fPlayerHeadingToComp = Math.Abs(akPlayer.GetHeadingAngle(akComp))
     float fAbsCompHeading = Math.Abs(akComp.GetHeadingAngle(akPlayer))
     float fNow = Utility.GetCurrentRealTime()
@@ -4225,8 +4228,6 @@ Event OnTimer(int aiTimerID)
                 if bNowCombat
                     ClearCompanionLookAtIfActive(kPiper)
                     fNextLoopInterval = 1.0
-                elseif !kPiper.IsTalking()
-                    kPiper.SetRestrained(false)
                 endif
 
                 int iKillsNow = GetTotalKillsCount()
