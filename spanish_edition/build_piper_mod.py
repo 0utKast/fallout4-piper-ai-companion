@@ -609,6 +609,13 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
     os.makedirs(os.path.dirname(dst_esp), exist_ok=True)
     with open(dst_esp, "wb") as wf:
         wf.write(tes4_rec + all_grups)
+    import sys as _sys
+    _ws_root = r"c:\proyectos_python\Mods_Fallout"
+    if _ws_root not in _sys.path:
+        _sys.path.insert(0, _ws_root)
+    from fo4_esp_sanitizer import sanitize_esp as _sanitize_esp
+    _san_stats = _sanitize_esp(dst_esp)
+    print(f"[Sanitizer] {ESP_NAME}: {_san_stats}")
 
     print(
         f"[ESP HEDR v1.0] {ESP_NAME} generado con éxito: {dst_esp} ({len(tes4_rec) + len(all_grups)} bytes, {total_items} registros/grupos)"
