@@ -211,7 +211,7 @@ Function ClearLookAtIfActive(Actor akComp)
     fLastLookAtStartRT = -999.0
 EndFunction
 
-Function ApplyExpressiveArchetypes(Actor akComp, int aiCue)
+Function ApplyExpressiveArchetypes(Actor akComp, int aiCue, bool abPlayIdle = true)
     if akComp == None
         return
     endif
@@ -264,7 +264,7 @@ Function ApplyExpressiveArchetypes(Actor akComp, int aiCue)
     if kBody != None
         akComp.ChangeAnimArchetype(kBody)
     endif
-    if !akComp.IsInCombat() && !akComp.IsSprinting() && akComp.GetSitState() == 0 && kIdle != None && !akComp.IsWeaponDrawn()
+    if abPlayIdle && !akComp.IsInCombat() && !akComp.IsSprinting() && akComp.GetSitState() == 0 && kIdle != None && !akComp.IsWeaponDrawn()
         akComp.PlayIdle(kIdle)
     endif
 EndFunction
@@ -301,7 +301,9 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
     if kAlias != None && kAlias.GetActorReference() != akComp
         kAlias.ForceRefTo(akComp)
     endif
-    ApplyExpressiveArchetypes(akComp, 1)
+    bool bQuestRun = SceneQuestCached.IsRunning()
+    bool bAliasOk = (kAlias != None && kAlias.GetActorReference() == akComp)
+    ApplyExpressiveArchetypes(akComp, 1, false)
     akComp.SetHeadTracking(true)
     akComp.SetLookAt(akPlayer, true)
     bLookAtActive = true
@@ -313,10 +315,22 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
     bSceneSessionActive = true
     bCinematicSessionActive = true
     fCinematicStartRT = afNow
+    bOurSayStarted = false
+    bSayAckLogged = false
+    bWasAISpeaking = true
     DirectReplySceneCached.ForceStart()
 
-    Utility.Wait(0.06)
     bool bPlayingNow = DirectReplySceneCached.IsPlaying()
+    int iWait = 0
+    while !bPlayingNow && iWait < 12
+        if akComp.IsInCombat() || akPlayer.IsInCombat() || Utility.IsInMenuMode()
+            iWait = 12
+        else
+            Utility.Wait(0.08)
+            iWait += 1
+            bPlayingNow = DirectReplySceneCached.IsPlaying()
+        endif
+    endwhile
     if bPlayingNow && !bCinematicCamActive && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0
         if !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 900.0)
             Game.StartDialogueCameraOrCenterOnTarget(akComp)
@@ -324,7 +338,7 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
         endif
     endif
     Debug.OpenUserLog("PiperCompanionBridge")
-    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=scene_start cam=" + bCinematicCamActive + " playing=" + bPlayingNow + " rt=" + afNow)
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=scene_start questRun=" + bQuestRun + " aliasOk=" + bAliasOk + " playing=" + bPlayingNow + " cam=" + bCinematicCamActive + " rt=" + afNow)
 EndFunction
 
 Function StopCinematicDialogue(Actor akComp, string asReason, float afNow)
@@ -576,10 +590,21 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
             StopCinematicDialogue(akComp, "timeout", fNow)
         endif
     endif
-    if bSceneSessionActive && DirectReplySceneCached != None && DirectReplySceneCached.IsPlaying()
-        bWasAISpeaking = true
-        fVanillaTalkStartRT = -999.0
-        return
+    if bSceneSessionActive
+        bool bStillPlaying = (DirectReplySceneCached != None && DirectReplySceneCached.IsPlaying())
+        float fSceneElapsed = fNow - fCinematicStartRT
+        if bStillPlaying || (fCinematicStartRT > 0.0 && fNow >= fCinematicStartRT && fSceneElapsed < 2.5)
+            if bStillPlaying && !bCinematicCamActive && !bInCombatNow && !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 900.0)
+                Game.StartDialogueCameraOrCenterOnTarget(akComp)
+                bCinematicCamActive = true
+                Debug.OpenUserLog("PiperCompanionBridge")
+                Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=cam_engaged elapsed=" + fSceneElapsed + " rt=" + fNow)
+            endif
+            bWasAISpeaking = true
+            fVanillaTalkStartRT = -999.0
+            return
+        endif
+        StopCinematicDialogue(akComp, "scene_finished", fNow)
     endif
     if (bLookAtActive || fLastLookAtStartRT > 0.0) && bInCombatNow
         ClearLookAtIfActive(akComp)

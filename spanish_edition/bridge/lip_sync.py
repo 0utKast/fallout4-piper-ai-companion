@@ -1489,23 +1489,37 @@ class FalloutLipSyncDriver:
                 continue
 
     def _parse_voice_states_from_chunk(self, chunk: bytes) -> None:
-        """Parses `[PIPER_VOICE_STATE]` diagnostics and immediately updates live menu state on `menu_exit`/`in_menu`."""
-        if b"[PIPER_VOICE_STATE]" not in chunk:
+        """Parses `[PIPER_VOICE_STATE]` diagnostics (updating live menu state) and forwards `[PIPER_CINEMATIC]` lines into `debug_trace_*.log`."""
+        has_vs = b"[PIPER_VOICE_STATE]" in chunk
+        has_cin = b"[PIPER_CINEMATIC]" in chunk
+        if not has_vs and not has_cin:
             return
         self._ensure_voice_state_attrs()
         now_m = time.monotonic()
-        for m_st in re.finditer(rb"\[PIPER_VOICE_STATE\]\s*state=([A-Za-z0-9_]+)", chunk):
-            st_val = m_st.group(1).decode("ascii", errors="ignore")
-            if not st_val:
-                continue
-            self._last_voice_state = st_val
-            self._last_voice_state_at = now_m
-            if st_val == "menu_exit":
-                self._last_in_menu = False
-                self._last_in_menu_at = 0.0
-            elif st_val == "in_menu":
-                self._last_in_menu = True
-                self._last_in_menu_at = now_m
+        if has_vs:
+            for m_st in re.finditer(rb"\[PIPER_VOICE_STATE\]\s*state=([A-Za-z0-9_]+)", chunk):
+                st_val = m_st.group(1).decode("ascii", errors="ignore")
+                if not st_val:
+                    continue
+                self._last_voice_state = st_val
+                self._last_voice_state_at = now_m
+                if st_val == "menu_exit":
+                    self._last_in_menu = False
+                    self._last_in_menu_at = 0.0
+                elif st_val == "in_menu":
+                    self._last_in_menu = True
+                    self._last_in_menu_at = now_m
+        if has_cin:
+            for m_cin in re.finditer(rb"\[PIPER_CINEMATIC\]\s*([^\r\n]+)", chunk):
+                msg = m_cin.group(1).decode("utf-8", errors="replace").strip()
+                if not msg:
+                    continue
+                try:
+                    import diag_log
+
+                    diag_log.emit("11C.CINEMATIC", msg)
+                except Exception:
+                    pass
 
     def poll_voice_state_now(self) -> str:
         """Reads newly appended `[PIPER_VOICE_STATE]` lines from active Papyrus bridge logs."""

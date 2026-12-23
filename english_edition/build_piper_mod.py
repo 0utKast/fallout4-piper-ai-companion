@@ -518,7 +518,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
 
     sc_subs = (
         pack_zstr("EDID", "PiperDirectReplyScene")
-        + pack_sub("FNAM", struct.pack("<I", 0x00000024))  # StopOnQuestEnd | Interruptable; PlayerDialogue OFF
+        + pack_sub("FNAM", struct.pack("<I", 0x00000004))  # StopOnQuestEnd only (Interruptable OFF so stray Say() cannot cut off mid-line)
         + pack_sub("HNAM", b"")
         + pack_sub("NAM0", b"\x00")
         + pack_sub("NEXT", b"")
@@ -526,7 +526,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         + pack_sub("WNAM", struct.pack("<I", 350))
         + pack_sub("HNAM", b"")
         + pack_sub("ALID", struct.pack("<I", 0))
-        + pack_sub("LNAM", struct.pack("<I", 0))
+        + pack_sub("LNAM", struct.pack("<I", 0x00000004))  # Match COMPiperTalk_TalkScene 0x001A692A
         + pack_sub("DNAM", struct.pack("<I", 0x0000000A))
         + pack_sub("ANAM", struct.pack("<H", 0))  # Action type 0: Dialogue
         + pack_sub("NAM0", b"\x00")
@@ -539,8 +539,16 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         + pack_sub("DMAX", struct.pack("<f", 10.0))
         + pack_sub("DMIN", struct.pack("<f", 1.0))
         + pack_sub("ANAM", b"")
+        + pack_sub("ANAM", struct.pack("<H", 1))  # Action type 1: Package
+        + pack_sub("NAM0", b"\x00")
+        + pack_sub("ALID", struct.pack("<I", 0))
+        + pack_sub("INAM", struct.pack("<I", 2))
+        + pack_sub("SNAM", struct.pack("<I", 0))
+        + pack_sub("ENAM", struct.pack("<I", 0))
+        + pack_sub("PNAM", struct.pack("<I", 0x00019AA2))  # DefaultStayAtSelfScene (from COMPiperTalk_TalkScene)
+        + pack_sub("ANAM", b"")
         + pack_sub("PNAM", struct.pack("<I", 0x01000802))
-        + pack_sub("INAM", struct.pack("<I", 1))
+        + pack_sub("INAM", struct.pack("<I", 2))
         + pack_sub("VNAM", struct.pack("<4I", 3, 3, 3, 3))
         + pack_sub("XNAM", struct.pack("<I", 0))
     )
