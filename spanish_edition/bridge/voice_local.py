@@ -1307,6 +1307,11 @@ class LocalVoice:
                     break
                 time.sleep(min(0.02, rem))
         finally:
+            if self.lip_driver is not None and hasattr(self.lip_driver, "poll_voice_state_now"):
+                try:
+                    self.lip_driver.poll_voice_state_now()
+                except Exception:
+                    pass
             self._currently_playing = False
             self._last_spoke_at = time.monotonic()
 

@@ -1252,7 +1252,7 @@ def process_snapshot(
         is_direct_cin_eligible = bool(
             ev in ("player_chat", "what_do_you_think", "campfire")
             and not bool((snapshot.get("player") or {}).get("in_combat"))
-            and float(dist) <= 12.0
+            and float(dist) <= 18.0
             and (personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic") != "off"
         )
         use_scene_merge = bool(
@@ -1260,6 +1260,17 @@ def process_snapshot(
             and use_ingame_fuz
             and (personas.cinematic_dialogue_mode() if hasattr(personas, "cinematic_dialogue_mode") else "cinematic") == "cinematic"
         )
+        if (
+            use_scene_merge
+            and not queued_behind_speech
+            and voice is not None
+            and voice.lip_driver is not None
+            and hasattr(voice.lip_driver, "pulse_approach_player")
+            and (float(dist) >= 2.2 or float(dist) <= 0.0)
+        ):
+            pulsed_ap = voice.lip_driver.pulse_approach_player()
+            if trace is not None and pulsed_ap:
+                diag_log.emit("3B.APPROACH_PULSE", f"dist={float(dist):.1f}m slot=000008F6_1.fuz", trace=trace)
         can_stream_voice_live = can_stream_voice_live and not use_scene_merge
 
         def _on_clause(clause: str) -> None:

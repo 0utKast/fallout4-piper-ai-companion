@@ -8,12 +8,17 @@ Topic LipAltCached = None
 Topic LipStopCached = None
 
 Topic DirectWarmCached = None
+Topic DirectApproachCached = None
 Topic DirectExprOnlyCached = None
 
 Quest SceneQuestCached = None
 Scene DirectReplySceneCached = None
+Scene ApproachSceneCached = None
 bool bSceneEventsRegistered = false
 bool bSceneSessionActive = false
+bool bApproachActive = false
+float fApproachStartRT = -999.0
+int iExprPollCounter = 0
 
 ActorValue IsRomanticAV = None
 ActorValue AffinityAV = None
@@ -79,6 +84,9 @@ Function EnsureSceneForms()
     endif
     if DirectReplySceneCached == None
         DirectReplySceneCached = Game.GetFormFromFile(0x000920, "PiperCompanionAI.esp") as Scene
+    endif
+    if ApproachSceneCached == None
+        ApproachSceneCached = Game.GetFormFromFile(0x000921, "PiperCompanionAI.esp") as Scene
     endif
     if DirectReplySceneCached != None && !bSceneEventsRegistered
         bSceneEventsRegistered = true
@@ -285,10 +293,60 @@ Function StartExpressionsOnlyDialogue(Actor akComp, Actor akPlayer, float afNow)
     Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=expr_only rt=" + afNow)
 EndFunction
 
+Function StopApproachScene(string asReason, float afNow)
+    if ApproachSceneCached != None && ApproachSceneCached.IsPlaying()
+        ApproachSceneCached.Stop()
+    endif
+    if bApproachActive
+        bApproachActive = false
+        fApproachStartRT = -999.0
+        Debug.OpenUserLog("PiperCompanionBridge")
+        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_stop reason=" + asReason + " rt=" + afNow)
+    endif
+EndFunction
+
+Function StartApproachToPlayer(Actor akComp, Actor akPlayer, float afNow)
+    if akComp == None || akPlayer == None
+        return
+    endif
+    EnsureSceneForms()
+    if SceneQuestCached == None || ApproachSceneCached == None || bSceneSessionActive
+        return
+    endif
+    float fDist = akPlayer.GetDistance(akComp)
+    if akComp.IsInCombat() || akPlayer.IsInCombat() || akComp.GetCombatState() != 0 || Utility.IsInMenuMode() || akPlayer.IsSprinting() || akComp.IsInDialogueWithPlayer() || akComp.GetSitState() != 0
+        return
+    endif
+    if fDist <= 220.0
+        Debug.OpenUserLog("PiperCompanionBridge")
+        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_skip dist=" + fDist + " rt=" + afNow)
+        return
+    endif
+    if fDist > 1400.0
+        return
+    endif
+    if !SceneQuestCached.IsRunning()
+        SceneQuestCached.Start()
+    endif
+    ReferenceAlias kAlias = SceneQuestCached.GetAlias(0) as ReferenceAlias
+    if kAlias != None && kAlias.GetActorReference() != akComp
+        kAlias.ForceRefTo(akComp)
+    endif
+    bApproachActive = true
+    fApproachStartRT = afNow
+    bOurSayStarted = false
+    bSayAckLogged = false
+    bWasAISpeaking = false
+    ApproachSceneCached.ForceStart()
+    Debug.OpenUserLog("PiperCompanionBridge")
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_start dist=" + fDist + " rt=" + afNow)
+EndFunction
+
 Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
     if akComp == None || akPlayer == None
         return
     endif
+    StopApproachScene("handoff", afNow)
     EnsureSceneForms()
     if SceneQuestCached == None || DirectReplySceneCached == None
         StartExpressionsOnlyDialogue(akComp, akPlayer, afNow)
@@ -342,6 +400,7 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
 EndFunction
 
 Function StopCinematicDialogue(Actor akComp, string asReason, float afNow)
+    StopApproachScene(asReason, afNow)
     if DirectReplySceneCached != None && DirectReplySceneCached.IsPlaying()
         DirectReplySceneCached.Stop()
     endif
@@ -439,6 +498,9 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
         if DirectWarmCached == None
             DirectWarmCached = Game.GetFormFromFile(0x0008E5, "PiperCompanionAI.esp") as Topic
         endif
+        if DirectApproachCached == None
+            DirectApproachCached = Game.GetFormFromFile(0x0008E6, "PiperCompanionAI.esp") as Topic
+        endif
         if DirectExprOnlyCached == None
             DirectExprOnlyCached = Game.GetFormFromFile(0x0008E9, "PiperCompanionAI.esp") as Topic
         endif
@@ -460,7 +522,13 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
             iTargetDirect = iPreferredDirectSlot
         elseif iStep == 3
             if iPreferredDirectSlot == 5
-                iTargetDirect = 9
+                if iExprPollCounter < 3
+                    iTargetDirect = 6
+                    iExprPollCounter += 1
+                else
+                    iTargetDirect = 9
+                    iExprPollCounter = 0
+                endif
             else
                 iTargetDirect = 5
             endif
@@ -469,6 +537,11 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
             kChosen = DirectWarmCached
             iAckSlot = 5
             iCue = 1
+            bPollDirect = true
+        elseif iTargetDirect == 6 && DirectApproachCached != None
+            kChosen = DirectApproachCached
+            iAckSlot = 6
+            iCue = 6
             bPollDirect = true
         elseif iTargetDirect == 9 && DirectExprOnlyCached != None
             kChosen = DirectExprOnlyCached
@@ -581,6 +654,23 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
     endif
 
     bool bInCombatNow = akComp.IsInCombat() || akPlayer.IsInCombat() || akComp.GetCombatState() != 0
+    if bApproachActive
+        float fApDist = akPlayer.GetDistance(akComp)
+        float fApElapsed = fNow - fApproachStartRT
+        if bInCombatNow
+            StopApproachScene("combat", fNow)
+        elseif akPlayer.IsSprinting()
+            StopApproachScene("sprint", fNow)
+        elseif fApDist <= 210.0
+            StopApproachScene("arrived", fNow)
+        elseif fApDist > 1600.0
+            StopApproachScene("too_far", fNow)
+        elseif fApproachStartRT > 0.0 && fNow >= fApproachStartRT && fApElapsed >= 8.0
+            StopApproachScene("timeout", fNow)
+        elseif fApproachStartRT > 0.0 && fNow >= fApproachStartRT && fApElapsed >= 1.2 && ApproachSceneCached != None && !ApproachSceneCached.IsPlaying()
+            StopApproachScene("ended", fNow)
+        endif
+    endif
     if bCinematicSessionActive || bCinematicCamActive || bSceneSessionActive
         if bInCombatNow
             StopCinematicDialogue(akComp, "combat", fNow)
@@ -628,6 +718,14 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
             elseif fElapsedSay >= 0.26 && (bWasAISpeaking || fElapsedSay <= 4.50)
                 if !bSayAckLogged
                     bSayAckLogged = true
+                    if iLastAckSlot == 6 && iLastCue == 6
+                        bOurSayStarted = false
+                        bSayAckLogged = false
+                        if !bInCombatNow && !bSceneSessionActive
+                            StartApproachToPlayer(akComp, akPlayer, fNow)
+                        endif
+                        return
+                    endif
                     Debug.OpenUserLog("PiperCompanionBridge")
                     Debug.TraceUser("PiperCompanionBridge", "[PIPER_SAY_ACK] slot=" + iLastAckSlot + " seq=" + iOurSaySeq + " drv=2 cue=" + iLastCue + " rt=" + fNow)
                     if iLastAckSlot == 5 || iLastAckSlot == 9
@@ -701,6 +799,9 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
     bWasAISpeaking = false
     bOurSayStarted = false
     bSayAckLogged = false
+    bApproachActive = false
+    fApproachStartRT = -999.0
+    iExprPollCounter = 0
     iPollStep = 0
     if iPreferredDirectSlot != 5 && iPreferredDirectSlot != 9
         iPreferredDirectSlot = 5

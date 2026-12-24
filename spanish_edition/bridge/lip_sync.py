@@ -82,6 +82,8 @@ _CINEMATIC_SLOT_FILES = {
 }
 _SCENE_AUDIO_SLOT = "00000911_1.fuz"
 _SCENE_TRIGGER_SLOT = "000008F5_1.fuz"
+_APPROACH_TRIGGER_SLOT = "000008F6_1.fuz"
+_LAST_APPROACH_PULSE_AT: float = 0.0
 CUE_TO_CINEMATIC_SLOT = {
     "warm": "000008F5_1.fuz",
     "sarcastic": "000008F5_1.fuz",
@@ -1280,6 +1282,54 @@ def pulse_orient_to_player() -> None:
     threading.Thread(target=_disarm_after_pulse, args=(seq_snap, zero_fuz), daemon=True).start()
 
 
+def pulse_approach_player() -> bool:
+    """Stages a `1.10s` 0-viseme silent trigger EXCLUSIVELY into `000008F6_1.fuz` (Slot 6)
+    so Piper starts walking toward the player in parallel while LLM/TTS/.fuz generate.
+
+    Never touches `000008F5_1.fuz` or `00000911_1.fuz`, and only disarms `000008F6_1.fuz`
+    after `1.25s`.
+    """
+    global _LAST_APPROACH_PULSE_AT
+    now_m = time.monotonic()
+    if now_m < _ACTIVE_SPEECH_UNTIL or (now_m - _LAST_APPROACH_PULSE_AT) < 1.5:
+        return False
+    vdirs = _find_all_voice_dirs()
+    if not vdirs:
+        return False
+    trig_fuz = _build_orient_lip_fuz(1.10)
+    zero_fuz = _build_zero_lip_fuz()
+    if not trig_fuz or not zero_fuz:
+        return False
+
+    written = 0
+    with _STAGE_LOCK:
+        if time.monotonic() < _ACTIVE_SPEECH_UNTIL:
+            return False
+        _LAST_APPROACH_PULSE_AT = now_m
+        for vdir in vdirs:
+            try:
+                vdir.mkdir(parents=True, exist_ok=True)
+                (vdir / _APPROACH_TRIGGER_SLOT).write_bytes(trig_fuz)
+                written += 1
+            except OSError:
+                continue
+    if written <= 0:
+        return False
+
+    def _disarm_approach_slot(payload: bytes) -> None:
+        time.sleep(1.25)
+        with _STAGE_LOCK:
+            for vdir in _find_all_voice_dirs():
+                try:
+                    if vdir.is_dir():
+                        (vdir / _APPROACH_TRIGGER_SLOT).write_bytes(payload)
+                except OSError:
+                    continue
+
+    threading.Thread(target=_disarm_approach_slot, args=(zero_fuz,), daemon=True).start()
+    return True
+
+
 def wav_duration_seconds(wav_bytes: bytes) -> float:
     """Computes playback duration in seconds of a RIFF WAV buffer."""
     if not wav_bytes or len(wav_bytes) <= 44:
@@ -1886,6 +1936,12 @@ class FalloutLipSyncDriver:
                 target_slot=getattr(self, "_last_target_slot", None),
             )
         return bool(staged_ok and has_emb)
+
+    def pulse_approach_player(self) -> bool:
+        """Pulses Slot 6 (`000008F6_1.fuz`) so Piper walks up while the reply builds in parallel."""
+        if self.is_in_menu_active():
+            return False
+        return pulse_approach_player()
 
     def stop_lipsync(self, immediate: bool = False) -> bool:
         return stop_lipsync()

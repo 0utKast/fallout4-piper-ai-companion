@@ -553,7 +553,37 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
         + pack_sub("XNAM", struct.pack("<I", 0))
     )
     sc_rec = pack_record("SCEN", 0x01000920, sc_subs, fver=131, v2=3)
-    sq_children = sc_dial_rec + sc_dial_grup + sc_rec
+
+    # v2.5.2: Parallel Walk-Up Approach Scene (0x01000921) using vanilla DefaultApproachPlayer (0x0019CE64)
+    # Triggered via Slot 6 (000008F6_1.fuz) at t=0s while LLM/TTS/.fuz generate in parallel.
+    ap_subs = (
+        pack_zstr("EDID", "PiperApproachScene")
+        + pack_sub("FNAM", struct.pack("<I", 0x00000024))  # StopOnQuestEnd | Interruptable
+        + pack_sub("HNAM", b"")
+        + pack_sub("NAM0", b"\x00")
+        + pack_sub("NEXT", b"")
+        + pack_sub("NEXT", b"")
+        + pack_sub("WNAM", struct.pack("<I", 350))
+        + pack_sub("HNAM", b"")
+        + pack_sub("ALID", struct.pack("<I", 0))
+        + pack_sub("LNAM", struct.pack("<I", 0x00000004))
+        + pack_sub("DNAM", struct.pack("<I", 0x0000000A))
+        + pack_sub("ANAM", struct.pack("<H", 1))  # Action type 1: Package
+        + pack_sub("NAM0", b"\x00")
+        + pack_sub("ALID", struct.pack("<I", 0))
+        + pack_sub("INAM", struct.pack("<I", 1))
+        + pack_sub("FNAM", struct.pack("<I", 0x00080000))
+        + pack_sub("SNAM", struct.pack("<I", 0))
+        + pack_sub("ENAM", struct.pack("<I", 0))
+        + pack_sub("PNAM", struct.pack("<I", 0x0019CE64))  # DefaultApproachPlayer (~200u)
+        + pack_sub("ANAM", b"")
+        + pack_sub("PNAM", struct.pack("<I", 0x01000802))
+        + pack_sub("INAM", struct.pack("<I", 1))
+        + pack_sub("VNAM", struct.pack("<4I", 3, 3, 3, 3))
+        + pack_sub("XNAM", struct.pack("<I", 0))
+    )
+    ap_rec = pack_record("SCEN", 0x01000921, ap_subs, fver=131, v2=3)
+    sq_children = sc_dial_rec + sc_dial_grup + sc_rec + ap_rec
     sq_children_grup = b"GRUP" + struct.pack("<IIIII", 24 + len(sq_children), 0x01000802, 10, 0, 0) + sq_children
 
     grup_qust = pack_grup_top(
