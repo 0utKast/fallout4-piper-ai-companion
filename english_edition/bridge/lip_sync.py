@@ -84,6 +84,7 @@ _SCENE_AUDIO_SLOT = "00000911_1.fuz"
 _SCENE_TRIGGER_SLOT = "000008F5_1.fuz"
 _APPROACH_TRIGGER_SLOT = "000008F6_1.fuz"
 _LAST_APPROACH_PULSE_AT: float = 0.0
+_APPROACH_SEQ: int = 0
 CUE_TO_CINEMATIC_SLOT = {
     "warm": "000008F5_1.fuz",
     "sarcastic": "000008F5_1.fuz",
@@ -932,7 +933,7 @@ def build_fuz_payload_bytes(
     return src_bytes, has_embedded_audio
 
 
-_AUTO_DISARM_MAX_S: float = 1.45
+_AUTO_DISARM_MAX_S: float = 2.85
 
 
 def _schedule_auto_disarm(expected_seq: int, delay_s: float) -> None:
@@ -1058,7 +1059,7 @@ def stage_scene_dialogue(
     prefer_true_fuz: bool = True,
     prebuilt_payload: tuple[bytes | None, bool] | None = None,
 ) -> tuple[bool, bool]:
-    """Stages the full merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.10s` silent
+    """Stages the full merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.85s` silent
     trigger `.fuz` into `000008F5_1.fuz` (while disarming all other slots in `_ALL_SLOTS`).
 
     The auto-disarm worker only clears `_ALL_SLOTS` (including `000008F5_1.fuz`), never `00000911_1.fuz`,
@@ -1070,7 +1071,7 @@ def stage_scene_dialogue(
         return False, False
 
     zero_fuz = _build_zero_lip_fuz()
-    trigger_fuz = _build_orient_lip_fuz(1.10)
+    trigger_fuz = _build_orient_lip_fuz(1.85)
     if not trigger_fuz:
         return False, False
 
@@ -1133,7 +1134,7 @@ def stage_scene_dialogue(
         emb_ok = bool(ok_written and has_embedded_audio)
         seq_for_disarm = _SPEECH_SEQ
     if emb_ok:
-        _schedule_auto_disarm(seq_for_disarm, 1.25)
+        _schedule_auto_disarm(seq_for_disarm, 6.80)
     return ok_written, emb_ok
 
 
@@ -1283,29 +1284,32 @@ def pulse_orient_to_player() -> None:
 
 
 def pulse_approach_player() -> bool:
-    """Stages a `1.10s` 0-viseme silent trigger EXCLUSIVELY into `000008F6_1.fuz` (Slot 6)
+    """Stages a `1.85s` 0-viseme silent trigger EXCLUSIVELY into `000008F6_1.fuz` (Slot 6)
     so Piper starts walking toward the player in parallel while LLM/TTS/.fuz generate.
 
     Never touches `000008F5_1.fuz` or `00000911_1.fuz`, and only disarms `000008F6_1.fuz`
-    after `1.25s`.
+    after `3.50s` (guarded by `_APPROACH_SEQ` so stale threads never wipe a newer pulse).
     """
-    global _LAST_APPROACH_PULSE_AT
+    global _LAST_APPROACH_PULSE_AT, _APPROACH_SEQ
     now_m = time.monotonic()
     if now_m < _ACTIVE_SPEECH_UNTIL or (now_m - _LAST_APPROACH_PULSE_AT) < 1.5:
         return False
     vdirs = _find_all_voice_dirs()
     if not vdirs:
         return False
-    trig_fuz = _build_orient_lip_fuz(1.10)
+    trig_fuz = _build_orient_lip_fuz(1.85)
     zero_fuz = _build_zero_lip_fuz()
     if not trig_fuz or not zero_fuz:
         return False
 
     written = 0
+    ap_seq = 0
     with _STAGE_LOCK:
         if time.monotonic() < _ACTIVE_SPEECH_UNTIL:
             return False
         _LAST_APPROACH_PULSE_AT = now_m
+        _APPROACH_SEQ += 1
+        ap_seq = _APPROACH_SEQ
         for vdir in vdirs:
             try:
                 vdir.mkdir(parents=True, exist_ok=True)
@@ -1316,9 +1320,11 @@ def pulse_approach_player() -> bool:
     if written <= 0:
         return False
 
-    def _disarm_approach_slot(payload: bytes) -> None:
-        time.sleep(1.25)
+    def _disarm_approach_slot(expected_ap_seq: int, payload: bytes) -> None:
+        time.sleep(3.50)
         with _STAGE_LOCK:
+            if _APPROACH_SEQ != expected_ap_seq:
+                return
             for vdir in _find_all_voice_dirs():
                 try:
                     if vdir.is_dir():
@@ -1326,7 +1332,7 @@ def pulse_approach_player() -> bool:
                 except OSError:
                     continue
 
-    threading.Thread(target=_disarm_approach_slot, args=(zero_fuz,), daemon=True).start()
+    threading.Thread(target=_disarm_approach_slot, args=(ap_seq, zero_fuz), daemon=True).start()
     return True
 
 

@@ -1266,7 +1266,6 @@ def process_snapshot(
             and voice is not None
             and voice.lip_driver is not None
             and hasattr(voice.lip_driver, "pulse_approach_player")
-            and (float(dist) >= 2.2 or float(dist) <= 0.0)
         ):
             pulsed_ap = voice.lip_driver.pulse_approach_player()
             if trace is not None and pulsed_ap:

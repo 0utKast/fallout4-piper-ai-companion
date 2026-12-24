@@ -390,7 +390,7 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
         endif
     endwhile
     if bPlayingNow && !bCinematicCamActive && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0
-        if !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 900.0)
+        if !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 1400.0)
             Game.StartDialogueCameraOrCenterOnTarget(akComp)
             bCinematicCamActive = true
         endif
@@ -426,7 +426,7 @@ Event Scene.OnBegin(Scene akSender)
         Actor kComp = GetPiperActor()
         Actor kPlayer = Game.GetPlayer()
         if kComp != None && kPlayer != None && !kComp.IsInCombat() && !kPlayer.IsInCombat() && kComp.GetCombatState() == 0
-            if !Utility.IsInMenuMode() && !kPlayer.IsInScene() && !kComp.IsInDialogueWithPlayer() && !kPlayer.IsSprinting() && IsInSpeechRange(kComp, kPlayer, 900.0)
+            if !Utility.IsInMenuMode() && !kPlayer.IsInScene() && !kComp.IsInDialogueWithPlayer() && !kPlayer.IsSprinting() && IsInSpeechRange(kComp, kPlayer, 1400.0)
                 Game.StartDialogueCameraOrCenterOnTarget(kComp)
                 bCinematicCamActive = true
             endif
@@ -512,42 +512,49 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
 
     bool bPollDirect = false
     if !abCombatOrSession
-        int iStep = iPollStep
-        iPollStep += 1
-        if iPollStep > 3
-            iPollStep = 0
-        endif
-        int iTargetDirect = 0
-        if iStep == 1
-            iTargetDirect = iPreferredDirectSlot
-        elseif iStep == 3
-            if iPreferredDirectSlot == 5
-                if iExprPollCounter < 3
-                    iTargetDirect = 6
-                    iExprPollCounter += 1
-                else
-                    iTargetDirect = 9
-                    iExprPollCounter = 0
-                endif
-            else
-                iTargetDirect = 5
-            endif
-        endif
-        if iTargetDirect == 5 && DirectWarmCached != None
+        if bApproachActive && DirectWarmCached != None
             kChosen = DirectWarmCached
             iAckSlot = 5
             iCue = 1
             bPollDirect = true
-        elseif iTargetDirect == 6 && DirectApproachCached != None
-            kChosen = DirectApproachCached
-            iAckSlot = 6
-            iCue = 6
-            bPollDirect = true
-        elseif iTargetDirect == 9 && DirectExprOnlyCached != None
-            kChosen = DirectExprOnlyCached
-            iAckSlot = 9
-            iCue = 5
-            bPollDirect = true
+        else
+            int iStep = iPollStep
+            iPollStep += 1
+            if iPollStep > 3
+                iPollStep = 0
+            endif
+            int iTargetDirect = 0
+            if iStep == 1
+                iTargetDirect = iPreferredDirectSlot
+            elseif iStep == 3
+                if iPreferredDirectSlot == 5
+                    if iExprPollCounter < 3
+                        iTargetDirect = 6
+                        iExprPollCounter += 1
+                    else
+                        iTargetDirect = 9
+                        iExprPollCounter = 0
+                    endif
+                else
+                    iTargetDirect = 5
+                endif
+            endif
+            if iTargetDirect == 5 && DirectWarmCached != None
+                kChosen = DirectWarmCached
+                iAckSlot = 5
+                iCue = 1
+                bPollDirect = true
+            elseif iTargetDirect == 6 && DirectApproachCached != None
+                kChosen = DirectApproachCached
+                iAckSlot = 6
+                iCue = 6
+                bPollDirect = true
+            elseif iTargetDirect == 9 && DirectExprOnlyCached != None
+                kChosen = DirectExprOnlyCached
+                iAckSlot = 9
+                iCue = 5
+                bPollDirect = true
+            endif
         endif
     endif
 
@@ -665,7 +672,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
             StopApproachScene("arrived", fNow)
         elseif fApDist > 1600.0
             StopApproachScene("too_far", fNow)
-        elseif fApproachStartRT > 0.0 && fNow >= fApproachStartRT && fApElapsed >= 8.0
+        elseif fApproachStartRT > 0.0 && fNow >= fApproachStartRT && fApElapsed >= 5.5
             StopApproachScene("timeout", fNow)
         elseif fApproachStartRT > 0.0 && fNow >= fApproachStartRT && fApElapsed >= 1.2 && ApproachSceneCached != None && !ApproachSceneCached.IsPlaying()
             StopApproachScene("ended", fNow)
@@ -674,7 +681,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
     if bCinematicSessionActive || bCinematicCamActive || bSceneSessionActive
         if bInCombatNow
             StopCinematicDialogue(akComp, "combat", fNow)
-        elseif akPlayer.IsSprinting() || !IsInSpeechRange(akComp, akPlayer, 1000.0)
+        elseif akPlayer.IsSprinting() || !IsInSpeechRange(akComp, akPlayer, 1600.0)
             StopCinematicDialogue(akComp, "moved_away", fNow)
         elseif fCinematicStartRT > 0.0 && fNow >= fCinematicStartRT && (fNow - fCinematicStartRT) >= 45.0
             StopCinematicDialogue(akComp, "timeout", fNow)
@@ -684,7 +691,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         bool bStillPlaying = (DirectReplySceneCached != None && DirectReplySceneCached.IsPlaying())
         float fSceneElapsed = fNow - fCinematicStartRT
         if bStillPlaying || (fCinematicStartRT > 0.0 && fNow >= fCinematicStartRT && fSceneElapsed < 2.5)
-            if bStillPlaying && !bCinematicCamActive && !bInCombatNow && !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 900.0)
+            if bStillPlaying && !bCinematicCamActive && !bInCombatNow && !Utility.IsInMenuMode() && !akPlayer.IsInScene() && !akComp.IsInDialogueWithPlayer() && !akPlayer.IsSprinting() && IsInSpeechRange(akComp, akPlayer, 1400.0)
                 Game.StartDialogueCameraOrCenterOnTarget(akComp)
                 bCinematicCamActive = true
                 Debug.OpenUserLog("PiperCompanionBridge")
@@ -719,6 +726,12 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
                 if !bSayAckLogged
                     bSayAckLogged = true
                     if iLastAckSlot == 6 && iLastCue == 6
+                        if LipStopCached == None
+                            LipStopCached = Game.GetFormFromFile(0x0008E4, "PiperCompanionAI.esp") as Topic
+                        endif
+                        if LipStopCached != None
+                            akComp.Say(LipStopCached, None, false, None)
+                        endif
                         bOurSayStarted = false
                         bSayAckLogged = false
                         if !bInCombatNow && !bSceneSessionActive
