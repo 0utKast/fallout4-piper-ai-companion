@@ -315,6 +315,8 @@ Function StartApproachToPlayer(Actor akComp, Actor akPlayer, float afNow)
     endif
     float fDist = akPlayer.GetDistance(akComp)
     if akComp.IsInCombat() || akPlayer.IsInCombat() || akComp.GetCombatState() != 0 || Utility.IsInMenuMode() || akPlayer.IsSprinting() || akComp.IsInDialogueWithPlayer() || akComp.GetSitState() != 0
+        Debug.OpenUserLog("PiperCompanionBridge")
+        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_skip reason=busy dist=" + fDist + " rt=" + afNow)
         return
     endif
     if fDist <= 220.0
@@ -322,7 +324,9 @@ Function StartApproachToPlayer(Actor akComp, Actor akPlayer, float afNow)
         Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_skip dist=" + fDist + " rt=" + afNow)
         return
     endif
-    if fDist > 1400.0
+    if fDist > 2400.0
+        Debug.OpenUserLog("PiperCompanionBridge")
+        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_skip reason=too_far dist=" + fDist + " rt=" + afNow)
         return
     endif
     if !SceneQuestCached.IsRunning()
@@ -346,9 +350,9 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
     if akComp == None || akPlayer == None
         return
     endif
-    StopApproachScene("handoff", afNow)
     EnsureSceneForms()
     if SceneQuestCached == None || DirectReplySceneCached == None
+        StopApproachScene("fallback", afNow)
         StartExpressionsOnlyDialogue(akComp, akPlayer, afNow)
         return
     endif
@@ -359,20 +363,41 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
     if kAlias != None && kAlias.GetActorReference() != akComp
         kAlias.ForceRefTo(akComp)
     endif
+    float fPreDist = akPlayer.GetDistance(akComp)
+    if ApproachSceneCached != None && fPreDist > 260.0 && fPreDist <= 2400.0 && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0 && !Utility.IsInMenuMode() && !akPlayer.IsSprinting() && !akComp.IsInDialogueWithPlayer() && akComp.GetSitState() == 0
+        if !ApproachSceneCached.IsPlaying()
+            bApproachActive = true
+            fApproachStartRT = afNow
+            ApproachSceneCached.ForceStart()
+        endif
+        Debug.OpenUserLog("PiperCompanionBridge")
+        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_wait dist=" + fPreDist + " rt=" + afNow)
+        int iApWait = 0
+        while iApWait < 25
+            if akComp.IsInCombat() || akPlayer.IsInCombat() || Utility.IsInMenuMode() || akPlayer.IsSprinting() || akPlayer.GetDistance(akComp) <= 240.0
+                iApWait = 25
+            else
+                Utility.Wait(0.18)
+                iApWait += 1
+            endif
+        endwhile
+    endif
+    float fNowScene = Utility.GetCurrentRealTime()
+    StopApproachScene("handoff", fNowScene)
     bool bQuestRun = SceneQuestCached.IsRunning()
     bool bAliasOk = (kAlias != None && kAlias.GetActorReference() == akComp)
     ApplyExpressiveArchetypes(akComp, 1, false)
     akComp.SetHeadTracking(true)
     akComp.SetLookAt(akPlayer, true)
     bLookAtActive = true
-    fLastLookAtStartRT = afNow
+    fLastLookAtStartRT = fNowScene
 
     if DirectReplySceneCached.IsPlaying()
         DirectReplySceneCached.Stop()
     endif
     bSceneSessionActive = true
     bCinematicSessionActive = true
-    fCinematicStartRT = afNow
+    fCinematicStartRT = fNowScene
     bOurSayStarted = false
     bSayAckLogged = false
     bWasAISpeaking = true
@@ -396,7 +421,7 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
         endif
     endif
     Debug.OpenUserLog("PiperCompanionBridge")
-    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=scene_start questRun=" + bQuestRun + " aliasOk=" + bAliasOk + " playing=" + bPlayingNow + " cam=" + bCinematicCamActive + " rt=" + afNow)
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=scene_start questRun=" + bQuestRun + " aliasOk=" + bAliasOk + " playing=" + bPlayingNow + " cam=" + bCinematicCamActive + " dist=" + akPlayer.GetDistance(akComp) + " rt=" + fNowScene)
 EndFunction
 
 Function StopCinematicDialogue(Actor akComp, string asReason, float afNow)
@@ -528,7 +553,7 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
                 iTargetDirect = iPreferredDirectSlot
             elseif iStep == 3
                 if iPreferredDirectSlot == 5
-                    if iExprPollCounter < 3
+                    if iExprPollCounter < 7
                         iTargetDirect = 6
                         iExprPollCounter += 1
                     else
@@ -670,7 +695,7 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
             StopApproachScene("sprint", fNow)
         elseif fApDist <= 210.0
             StopApproachScene("arrived", fNow)
-        elseif fApDist > 1600.0
+        elseif fApDist > 2600.0
             StopApproachScene("too_far", fNow)
         elseif fApproachStartRT > 0.0 && fNow >= fApproachStartRT && fApElapsed >= 5.5
             StopApproachScene("timeout", fNow)
@@ -682,7 +707,12 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
         if bInCombatNow
             StopCinematicDialogue(akComp, "combat", fNow)
         elseif akPlayer.IsSprinting() || !IsInSpeechRange(akComp, akPlayer, 1600.0)
-            StopCinematicDialogue(akComp, "moved_away", fNow)
+            if bCinematicCamActive
+                Game.StopDialogueCamera(false, false)
+                bCinematicCamActive = false
+                Debug.OpenUserLog("PiperCompanionBridge")
+                Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=cam_release reason=moved_away rt=" + fNow)
+            endif
         elseif fCinematicStartRT > 0.0 && fNow >= fCinematicStartRT && (fNow - fCinematicStartRT) >= 45.0
             StopCinematicDialogue(akComp, "timeout", fNow)
         endif

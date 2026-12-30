@@ -558,7 +558,7 @@ def build_esp_file(tpl: dict, dst_esp: str) -> None:
     # Triggered via Slot 6 (000008F6_1.fuz) at t=0s while LLM/TTS/.fuz generate in parallel.
     ap_subs = (
         pack_zstr("EDID", "PiperApproachScene")
-        + pack_sub("FNAM", struct.pack("<I", 0x00000024))  # StopOnQuestEnd | Interruptable
+        + pack_sub("FNAM", struct.pack("<I", 0x00000004))  # StopOnQuestEnd (non-interruptable so FollowersScript cannot abort walk-up)
         + pack_sub("HNAM", b"")
         + pack_sub("NAM0", b"\x00")
         + pack_sub("NEXT", b"")

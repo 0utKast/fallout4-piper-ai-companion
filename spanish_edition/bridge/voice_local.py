@@ -1128,6 +1128,7 @@ class LocalVoice:
         if dur_s <= 0.0:
             return
         t0 = time.monotonic()
+        sc_seq_before = int(getattr(self.lip_driver, "_scene_start_seq", 0)) if self.lip_driver is not None else 0
         self._currently_playing = True
         ack_ok = False
         next_slot: int | None = None
@@ -1293,7 +1294,33 @@ class LocalVoice:
                 )
             if playing_slot is not None and self.lip_driver is not None:
                 self.lip_driver.disarm_inactive_slots(playing_slot)
-            if self.lip_driver is not None and getattr(self.lip_driver, "_supports_say_ack", False):
+            scene_started_at = None
+            if (
+                is_cinematic_target
+                and playing_slot == 5
+                and self.lip_driver is not None
+                and getattr(self.lip_driver, "_supports_say_ack", False)
+                and getattr(self.lip_driver, "_ack_log_offsets", None)
+            ):
+                if int(getattr(self.lip_driver, "_scene_start_seq", 0)) > sc_seq_before:
+                    scene_started_at = time.monotonic()
+                else:
+                    sc_deadline = time.monotonic() + 5.50
+                    while time.monotonic() < sc_deadline:
+                        if self._interrupt_event.is_set():
+                            return
+                        if hasattr(self.lip_driver, "poll_voice_state_now"):
+                            self.lip_driver.poll_voice_state_now()
+                        if int(getattr(self.lip_driver, "_scene_start_seq", 0)) > sc_seq_before:
+                            scene_started_at = time.monotonic()
+                            break
+                        rem_sc = sc_deadline - time.monotonic()
+                        if rem_sc <= 0.0:
+                            break
+                        time.sleep(min(0.04, rem_sc))
+            if scene_started_at is not None:
+                t_say_est = scene_started_at
+            elif self.lip_driver is not None and getattr(self.lip_driver, "_supports_say_ack", False):
                 t_say_est = max(t0, t_ack - 0.28)
             else:
                 t_say_est = t0 + 0.08

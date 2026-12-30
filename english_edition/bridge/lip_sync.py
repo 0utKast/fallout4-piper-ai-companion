@@ -1288,7 +1288,7 @@ def pulse_approach_player() -> bool:
     so Piper starts walking toward the player in parallel while LLM/TTS/.fuz generate.
 
     Never touches `000008F5_1.fuz` or `00000911_1.fuz`, and only disarms `000008F6_1.fuz`
-    after `3.50s` (guarded by `_APPROACH_SEQ` so stale threads never wipe a newer pulse).
+    after `5.50s` (guarded by `_APPROACH_SEQ` so stale threads never wipe a newer pulse).
     """
     global _LAST_APPROACH_PULSE_AT, _APPROACH_SEQ
     now_m = time.monotonic()
@@ -1321,7 +1321,7 @@ def pulse_approach_player() -> bool:
         return False
 
     def _disarm_approach_slot(expected_ap_seq: int, payload: bytes) -> None:
-        time.sleep(3.50)
+        time.sleep(5.50)
         with _STAGE_LOCK:
             if _APPROACH_SEQ != expected_ap_seq:
                 return
@@ -1413,6 +1413,7 @@ class FalloutLipSyncDriver:
         self._last_voice_state: str = ""
         self._last_voice_state_at: float = 0.0
         self._last_menu_poll_at: float = 0.0
+        self._scene_start_seq: int = 0
         self._last_staged_fuz: tuple[bytes, float] | None = None
         self.last_build_info: dict = {}
         self.last_ack_info: dict = {}
@@ -1529,6 +1530,8 @@ class FalloutLipSyncDriver:
             self._last_voice_state_at = 0.0
         if not hasattr(self, "_last_menu_poll_at"):
             self._last_menu_poll_at = 0.0
+        if not hasattr(self, "_scene_start_seq"):
+            self._scene_start_seq = 0
         if not getattr(self, "_voice_state_seeded", False):
             self._voice_state_seeded = True
             self._seed_voice_state_offsets()
@@ -1570,6 +1573,8 @@ class FalloutLipSyncDriver:
                 msg = m_cin.group(1).decode("utf-8", errors="replace").strip()
                 if not msg:
                     continue
+                if "state=scene_start" in msg:
+                    self._scene_start_seq = int(getattr(self, "_scene_start_seq", 0)) + 1
                 try:
                     import diag_log
 
