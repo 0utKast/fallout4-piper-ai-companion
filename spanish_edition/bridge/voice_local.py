@@ -1032,7 +1032,9 @@ class LocalVoice:
                 else:
                     direct_cue = "scene"
                     use_native_scene = hasattr(self.lip_driver, "start_scene_dialogue")
-                    target_slot = CUE_TO_CINEMATIC_SLOT.get(direct_cue)
+                    want_tp = personas.teleport_for_direct_reply() if hasattr(personas, "teleport_for_direct_reply") else True
+                    scene_trig_slot = "000008F5_1.fuz" if want_tp else "000008F6_1.fuz"
+                    target_slot = scene_trig_slot if use_native_scene else CUE_TO_CINEMATIC_SLOT.get(direct_cue)
         if self.lip_driver is not None:
             if use_native_scene:
                 dur_s, is_true_fuz = self.lip_driver.start_scene_dialogue(
@@ -1041,6 +1043,7 @@ class LocalVoice:
                     prefer_true_fuz=True,
                     prebuilt_payload=prebuilt,
                     fast_lip=_use_waveform_lip(trace),
+                    trigger_slot=target_slot,
                 )
             else:
                 dur_s, is_true_fuz = self.lip_driver.start_clause_lipsync(
@@ -1056,7 +1059,7 @@ class LocalVoice:
                 if prebuilt is None and bi and bi.get("lip_mode") != "skipped_in_menu":
                     self._emit_fuz_build_diag(trace, clause_idx, clause_total)
                 if use_native_scene:
-                    _cin_tag = " cue=scene slot_target=00000911_1.fuz trigger=000008F5_1.fuz"
+                    _cin_tag = f" cue=scene slot_target=00000911_1.fuz trigger={target_slot}"
                 elif target_slot:
                     _cin_tag = f" cue={direct_cue} slot_target={target_slot}"
                 else:
@@ -1297,7 +1300,7 @@ class LocalVoice:
             scene_started_at = None
             if (
                 is_cinematic_target
-                and playing_slot == 5
+                and playing_slot in (5, 6)
                 and self.lip_driver is not None
                 and getattr(self.lip_driver, "_supports_say_ack", False)
                 and getattr(self.lip_driver, "_ack_log_offsets", None)
@@ -1327,7 +1330,7 @@ class LocalVoice:
             while True:
                 if self._interrupt_event.is_set():
                     break
-                tail_margin = 0.30 if (is_cinematic_target and playing_slot == 5) else 0.16
+                tail_margin = 0.30 if (is_cinematic_target and playing_slot in (5, 6)) else 0.16
                 deadline = t_say_est + dur_s + tail_margin
                 rem = deadline - time.monotonic()
                 if rem <= 0.0:

@@ -796,6 +796,15 @@ class SubtitleHUD:
                 _notify_ui_sync()
                 _focus_entry()
 
+            def _toggle_teleport_direct_reply() -> None:
+                cur_tp = personas.teleport_for_direct_reply()
+                try:
+                    personas.save_user_override("teleport_for_direct_reply", "no" if cur_tp else "yes")
+                except Exception:
+                    pass
+                _notify_ui_sync()
+                _focus_entry()
+
             def _toggle_subtitles() -> None:
                 nonlocal subs_enabled
                 subs_enabled = not subs_enabled
@@ -1193,6 +1202,27 @@ class SubtitleHUD:
                     command=_cycle_cinematic_mode,
                 )
                 s_btn_cin_mode.pack(side="left", fill="x", expand=True)
+
+                row_tp_mode = tk.Frame(sec_audio, bg="#0D1911")
+                row_tp_mode.pack(side="top", fill="x", pady=4)
+                tk.Label(
+                    row_tp_mode,
+                    text="Posición en Chat Directo:",
+                    font=("Consolas", 10, "bold"),
+                    fg="#E8F5E9",
+                    bg="#0D1911",
+                    width=28,
+                    anchor="w",
+                ).pack(side="left")
+                s_btn_tp_mode = tk.Button(
+                    row_tp_mode,
+                    font=("Consolas", 10, "bold"),
+                    relief="flat",
+                    padx=12,
+                    pady=4,
+                    command=_toggle_teleport_direct_reply,
+                )
+                s_btn_tp_mode.pack(side="left", fill="x", expand=True)
 
                 row_fwords = tk.Frame(sec_audio, bg="#0D1911")
                 row_fwords.pack(side="top", fill="x", pady=4)
@@ -2221,6 +2251,19 @@ class SubtitleHUD:
                             text=" 🎬 Respuestas Directas: ESCENA CINEMÁTICA (Cámara de Diálogo Nativa + Expresiones) ",
                             fg="#08110B",
                             bg="#26FF7E",
+                        )
+                    tp_cur = bool(cfg_s.get("teleport_for_direct_reply", True))
+                    if tp_cur:
+                        s_btn_tp_mode.config(
+                            text=" ✨ Teletransportar a Mi Lado (> 3,4 m) — Recom. ",
+                            fg="#08110B",
+                            bg="#26FF7E",
+                        )
+                    else:
+                        s_btn_tp_mode.config(
+                            text=" 📍 Quedarse en su Sitio (Sin Teletransporte) ",
+                            fg="#FFD54F",
+                            bg="#13261A",
                         )
                     fw_cur = int(cfg_s.get("first_sentence_max_words", 0))
                     fwords_var.set(fw_cur)

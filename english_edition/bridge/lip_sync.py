@@ -82,6 +82,7 @@ _CINEMATIC_SLOT_FILES = {
 }
 _SCENE_AUDIO_SLOT = "00000911_1.fuz"
 _SCENE_TRIGGER_SLOT = "000008F5_1.fuz"
+_SCENE_NO_TP_TRIGGER_SLOT = "000008F6_1.fuz"
 _APPROACH_TRIGGER_SLOT = "000008F6_1.fuz"
 _LAST_APPROACH_PULSE_AT: float = 0.0
 _APPROACH_SEQ: int = 0
@@ -1058,11 +1059,13 @@ def stage_scene_dialogue(
     spoken_text: str = "",
     prefer_true_fuz: bool = True,
     prebuilt_payload: tuple[bytes | None, bool] | None = None,
+    trigger_slot: str | None = None,
 ) -> tuple[bool, bool]:
     """Stages the full merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.85s` silent
-    trigger `.fuz` into `000008F5_1.fuz` (while disarming all other slots in `_ALL_SLOTS`).
+    trigger `.fuz` into `000008F5_1.fuz` (teleport + scene) or `000008F6_1.fuz` (stay-in-place + scene),
+    while disarming all other slots in `_ALL_SLOTS`.
 
-    The auto-disarm worker only clears `_ALL_SLOTS` (including `000008F5_1.fuz`), never `00000911_1.fuz`,
+    The auto-disarm worker only clears `_ALL_SLOTS` (including the trigger slot), never `00000911_1.fuz`,
     so Fallout 4's native `SCEN` reads the intact merged audio from start to finish.
     """
     global _SPEECH_SEQ, _ACTIVE_SPEECH_UNTIL
@@ -1070,6 +1073,11 @@ def stage_scene_dialogue(
     if not vdirs:
         return False, False
 
+    trig_slot = (
+        trigger_slot
+        if trigger_slot in (_SCENE_TRIGGER_SLOT, _SCENE_NO_TP_TRIGGER_SLOT)
+        else _SCENE_TRIGGER_SLOT
+    )
     zero_fuz = _build_zero_lip_fuz()
     trigger_fuz = _build_orient_lip_fuz(1.85)
     if not trigger_fuz:
@@ -1103,7 +1111,7 @@ def stage_scene_dialogue(
                 missed_pairs.append((scene_dst, src_bytes, True))
             for slot in _ALL_SLOTS:
                 dst = vdir / slot
-                if slot == _SCENE_TRIGGER_SLOT:
+                if slot == trig_slot:
                     try:
                         dst.write_bytes(trigger_fuz)
                         written_trig += 1
@@ -1146,7 +1154,7 @@ def disarm_inactive_voice_slots(playing_slot_idx: int) -> None:
     zero_fuz = _build_zero_lip_fuz()
     if not zero_fuz:
         return
-    if playing_slot_idx == 5:
+    if playing_slot_idx in (5, 6):
         keep_slot = None
     elif playing_slot_idx in _CINEMATIC_SLOT_FILES:
         keep_slot = _CINEMATIC_SLOT_FILES[playing_slot_idx]
@@ -1867,9 +1875,15 @@ class FalloutLipSyncDriver:
         prefer_true_fuz: bool = True,
         prebuilt_payload: tuple[bytes | None, bool] | None = None,
         fast_lip: bool = False,
+        trigger_slot: str | None = None,
     ) -> tuple[float, bool]:
-        """Stages a merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.10s` silent trigger
-        into `000008F5_1.fuz`."""
+        """Stages a merged `.fuz` into native `SCEN` slot `00000911_1.fuz` and a `1.85s` silent trigger
+        into `000008F5_1.fuz` (teleport + scene) or `000008F6_1.fuz` (stay-in-place + scene)."""
+        trig_slot = (
+            trigger_slot
+            if trigger_slot in (_SCENE_TRIGGER_SLOT, _SCENE_NO_TP_TRIGGER_SLOT)
+            else _SCENE_TRIGGER_SLOT
+        )
         dur_s = wav_duration_seconds(wav_bytes)
         if dur_s < 0.15:
             return 0.0, False
@@ -1915,11 +1929,12 @@ class FalloutLipSyncDriver:
             spoken_text=text,
             prefer_true_fuz=effective_prefer_fuz,
             prebuilt_payload=prebuilt_payload,
+            trigger_slot=trig_slot,
         )
         self.last_build_info["stage_ms"] = int(round((time.perf_counter() - t_stage0) * 1000.0))
         self.last_build_info["staged_ok"] = bool(staged_ok)
         self.last_build_info["true_fuz"] = bool(has_embedded_audio)
-        self._last_target_slot = _SCENE_TRIGGER_SLOT
+        self._last_target_slot = trig_slot
         self._last_is_scene = True
         if staged_ok and has_embedded_audio and prebuilt_payload is not None and prebuilt_payload[0]:
             self._last_staged_fuz = (prebuilt_payload[0], float(dur_s))
@@ -1938,6 +1953,7 @@ class FalloutLipSyncDriver:
                 dur_s,
                 prefer_true_fuz=True,
                 prebuilt_payload=(fuz_bytes, True),
+                trigger_slot=getattr(self, "_last_target_slot", _SCENE_TRIGGER_SLOT),
             )
         else:
             staged_ok, has_emb = stage_lipsync_or_fuz(

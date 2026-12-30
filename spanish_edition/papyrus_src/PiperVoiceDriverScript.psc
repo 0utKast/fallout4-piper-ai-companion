@@ -346,7 +346,45 @@ Function StartApproachToPlayer(Actor akComp, Actor akPlayer, float afNow)
     Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_start dist=" + fDist + " rt=" + afNow)
 EndFunction
 
-Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
+bool Function PositionPiperBesidePlayer(Actor akComp, Actor akPlayer, float afNow)
+    if akComp == None || akPlayer == None
+        return false
+    endif
+    if akComp.IsDead() || akComp.IsBleedingOut() || akComp.IsInCombat() || akPlayer.IsInCombat() || akComp.GetCombatState() != 0 || Utility.IsInMenuMode() || akComp.IsInDialogueWithPlayer()
+        return false
+    endif
+    Cell kPCell = akPlayer.GetParentCell()
+    Cell kCCell = akComp.GetParentCell()
+    bool bSameLoc = false
+    if kPCell != None && kCCell != None
+        if kPCell == kCCell
+            bSameLoc = true
+        elseif !kPCell.IsInterior() && !kCCell.IsInterior() && akComp.GetWorldSpace() == akPlayer.GetWorldSpace()
+            bSameLoc = true
+        endif
+    endif
+    float fDist = akPlayer.GetDistance(akComp)
+    if bSameLoc && fDist <= 240.0
+        return false
+    endif
+    float fAng = akPlayer.GetAngleZ()
+    akComp.MoveTo(akPlayer, Math.Sin(fAng + 30.0) * 125.0, Math.Cos(fAng + 30.0) * 125.0, 0.0, true)
+    if !akPlayer.HasDirectLOS(akComp)
+        akComp.MoveTo(akPlayer, Math.Sin(fAng - 30.0) * 125.0, Math.Cos(fAng - 30.0) * 125.0, 0.0, true)
+    endif
+    if !akPlayer.HasDirectLOS(akComp)
+        akComp.MoveTo(akPlayer, Math.Sin(fAng + 90.0) * 95.0, Math.Cos(fAng + 90.0) * 95.0, 0.0, true)
+    endif
+    if !akPlayer.HasDirectLOS(akComp)
+        akComp.MoveTo(akPlayer, 0.0, 0.0, 0.0, true)
+    endif
+    Utility.Wait(0.10)
+    Debug.OpenUserLog("PiperCompanionBridge")
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=teleport_beside prevDist=" + fDist + " newDist=" + akPlayer.GetDistance(akComp) + " los=" + akPlayer.HasDirectLOS(akComp) + " rt=" + afNow)
+    return true
+EndFunction
+
+Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow, bool abAllowTeleport = true)
     if akComp == None || akPlayer == None
         return
     endif
@@ -356,6 +394,12 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
         StartExpressionsOnlyDialogue(akComp, akPlayer, afNow)
         return
     endif
+    StopApproachScene("handoff", afNow)
+    bool bTeleported = false
+    if abAllowTeleport
+        bTeleported = PositionPiperBesidePlayer(akComp, akPlayer, afNow)
+    endif
+    float fNowScene = Utility.GetCurrentRealTime()
     if !SceneQuestCached.IsRunning()
         SceneQuestCached.Start()
     endif
@@ -363,27 +407,6 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
     if kAlias != None && kAlias.GetActorReference() != akComp
         kAlias.ForceRefTo(akComp)
     endif
-    float fPreDist = akPlayer.GetDistance(akComp)
-    if ApproachSceneCached != None && fPreDist > 260.0 && fPreDist <= 2400.0 && !akComp.IsInCombat() && !akPlayer.IsInCombat() && akComp.GetCombatState() == 0 && !Utility.IsInMenuMode() && !akPlayer.IsSprinting() && !akComp.IsInDialogueWithPlayer() && akComp.GetSitState() == 0
-        if !ApproachSceneCached.IsPlaying()
-            bApproachActive = true
-            fApproachStartRT = afNow
-            ApproachSceneCached.ForceStart()
-        endif
-        Debug.OpenUserLog("PiperCompanionBridge")
-        Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=approach_wait dist=" + fPreDist + " rt=" + afNow)
-        int iApWait = 0
-        while iApWait < 25
-            if akComp.IsInCombat() || akPlayer.IsInCombat() || Utility.IsInMenuMode() || akPlayer.IsSprinting() || akPlayer.GetDistance(akComp) <= 240.0
-                iApWait = 25
-            else
-                Utility.Wait(0.18)
-                iApWait += 1
-            endif
-        endwhile
-    endif
-    float fNowScene = Utility.GetCurrentRealTime()
-    StopApproachScene("handoff", fNowScene)
     bool bQuestRun = SceneQuestCached.IsRunning()
     bool bAliasOk = (kAlias != None && kAlias.GetActorReference() == akComp)
     ApplyExpressiveArchetypes(akComp, 1, false)
@@ -421,7 +444,7 @@ Function StartNativeCinematicScene(Actor akComp, Actor akPlayer, float afNow)
         endif
     endif
     Debug.OpenUserLog("PiperCompanionBridge")
-    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=scene_start questRun=" + bQuestRun + " aliasOk=" + bAliasOk + " playing=" + bPlayingNow + " cam=" + bCinematicCamActive + " dist=" + akPlayer.GetDistance(akComp) + " rt=" + fNowScene)
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=scene_start questRun=" + bQuestRun + " aliasOk=" + bAliasOk + " playing=" + bPlayingNow + " cam=" + bCinematicCamActive + " tp=" + bTeleported + " dist=" + akPlayer.GetDistance(akComp) + " rt=" + fNowScene)
 EndFunction
 
 Function StopCinematicDialogue(Actor akComp, string asReason, float afNow)
@@ -552,16 +575,26 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
             if iStep == 1
                 iTargetDirect = iPreferredDirectSlot
             elseif iStep == 3
+                int iAlt = iExprPollCounter % 2
+                iExprPollCounter += 1
                 if iPreferredDirectSlot == 5
-                    if iExprPollCounter < 7
+                    if iAlt == 0
                         iTargetDirect = 6
-                        iExprPollCounter += 1
                     else
                         iTargetDirect = 9
-                        iExprPollCounter = 0
+                    endif
+                elseif iPreferredDirectSlot == 6
+                    if iAlt == 0
+                        iTargetDirect = 5
+                    else
+                        iTargetDirect = 9
                     endif
                 else
-                    iTargetDirect = 5
+                    if iAlt == 0
+                        iTargetDirect = 5
+                    else
+                        iTargetDirect = 6
+                    endif
                 endif
             endif
             if iTargetDirect == 5 && DirectWarmCached != None
@@ -572,7 +605,7 @@ Function TriggerSaySlot(Actor akComp, bool abCombatOrSession = false)
             elseif iTargetDirect == 6 && DirectApproachCached != None
                 kChosen = DirectApproachCached
                 iAckSlot = 6
-                iCue = 6
+                iCue = 2
                 bPollDirect = true
             elseif iTargetDirect == 9 && DirectExprOnlyCached != None
                 kChosen = DirectExprOnlyCached
@@ -755,27 +788,16 @@ Function PollVoiceDriver(Actor akPlayer, Actor akComp)
             elseif fElapsedSay >= 0.26 && (bWasAISpeaking || fElapsedSay <= 4.50)
                 if !bSayAckLogged
                     bSayAckLogged = true
-                    if iLastAckSlot == 6 && iLastCue == 6
-                        if LipStopCached == None
-                            LipStopCached = Game.GetFormFromFile(0x0008E4, "PiperCompanionAI.esp") as Topic
-                        endif
-                        if LipStopCached != None
-                            akComp.Say(LipStopCached, None, false, None)
-                        endif
-                        bOurSayStarted = false
-                        bSayAckLogged = false
-                        if !bInCombatNow && !bSceneSessionActive
-                            StartApproachToPlayer(akComp, akPlayer, fNow)
-                        endif
-                        return
-                    endif
                     Debug.OpenUserLog("PiperCompanionBridge")
                     Debug.TraceUser("PiperCompanionBridge", "[PIPER_SAY_ACK] slot=" + iLastAckSlot + " seq=" + iOurSaySeq + " drv=2 cue=" + iLastCue + " rt=" + fNow)
-                    if iLastAckSlot == 5 || iLastAckSlot == 9
+                    if iLastAckSlot == 5 || iLastAckSlot == 6 || iLastAckSlot == 9
                         iPreferredDirectSlot = iLastAckSlot
                     endif
                     if iLastCue == 1 && !bSceneSessionActive && !bInCombatNow
-                        StartNativeCinematicScene(akComp, akPlayer, fNow)
+                        StartNativeCinematicScene(akComp, akPlayer, fNow, true)
+                        return
+                    elseif iLastCue == 2 && !bSceneSessionActive && !bInCombatNow
+                        StartNativeCinematicScene(akComp, akPlayer, fNow, false)
                         return
                     elseif iLastCue == 5 && !bCinematicSessionActive && !bInCombatNow
                         StartExpressionsOnlyDialogue(akComp, akPlayer, fNow)
@@ -846,7 +868,7 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
     fApproachStartRT = -999.0
     iExprPollCounter = 0
     iPollStep = 0
-    if iPreferredDirectSlot != 5 && iPreferredDirectSlot != 9
+    if iPreferredDirectSlot != 5 && iPreferredDirectSlot != 6 && iPreferredDirectSlot != 9
         iPreferredDirectSlot = 5
     endif
     iLastAckSlot = 0

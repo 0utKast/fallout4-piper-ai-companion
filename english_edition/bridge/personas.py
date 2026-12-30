@@ -43,6 +43,7 @@ FACTORY_DEFAULTS = {
     "allow_2d_voice_fallback": "yes",
     "lip_sync_mode": "chat_only",
     "cinematic_dialogue_mode": "cinematic",
+    "teleport_for_direct_reply": "yes",
     "first_sentence_max_words": "0",
     "tts_min_clause_words": "3",
     "lip_sync_offset_ms": "180",
@@ -105,6 +106,8 @@ KEY_ALIASES = {
     "cinematic_mode": "cinematic_dialogue_mode",
     "cinematic_direct_replies": "cinematic_dialogue_mode",
     "direct_reply_cinematic": "cinematic_dialogue_mode",
+    "teleport_to_talk": "teleport_for_direct_reply",
+    "direct_reply_teleport": "teleport_for_direct_reply",
 }
 
 KOBOLD_BACKEND_ALIASES = {
@@ -242,6 +245,7 @@ def _update_ini_file_in_place(ini_path: Path, values: dict[str, str]) -> None:
         "allow_2d_voice_fallback",
         "lip_sync_mode",
         "cinematic_dialogue_mode",
+        "teleport_for_direct_reply",
         "first_sentence_max_words",
         "tts_min_clause_words",
         "stt_ptt_postroll_ms",
@@ -535,6 +539,7 @@ def load(companion_id: str | None = None) -> dict:
         "allow_2d_voice_fallback": _clean_val(os.environ.get("ALLOW_2D_VOICE_FALLBACK") or sec.get("allow_2d_voice_fallback", "yes")).lower() in ("yes", "true", "1", "on"),
         "lip_sync_mode": _normalize_lip_sync_mode(os.environ.get("LIP_SYNC_MODE") or sec.get("lip_sync_mode", "chat_only")),
         "cinematic_dialogue_mode": _normalize_cinematic_dialogue_mode(os.environ.get("CINEMATIC_DIALOGUE_MODE") or sec.get("cinematic_dialogue_mode", "first_person")),
+        "teleport_for_direct_reply": _clean_val(os.environ.get("TELEPORT_FOR_DIRECT_REPLY") or sec.get("teleport_for_direct_reply", "yes")).lower() in ("yes", "true", "1", "on"),
         "first_sentence_max_words": first_max_words,
         "tts_min_clause_words": tts_min_words,
         "lip_sync_offset_ms": lip_offset_ms,
@@ -597,6 +602,7 @@ def current() -> dict:
                 "allow_2d_voice_fallback",
                 "lip_sync_mode",
                 "cinematic_dialogue_mode",
+                "teleport_for_direct_reply",
                 "first_sentence_max_words",
                 "first_sentence_max_words",
                 "tts_min_clause_words",
@@ -769,6 +775,10 @@ def lip_sync_mode() -> str:
 
 def cinematic_dialogue_mode() -> str:
     return _normalize_cinematic_dialogue_mode(str(current().get("cinematic_dialogue_mode", "cinematic")))
+
+
+def teleport_for_direct_reply() -> bool:
+    return bool(current().get("teleport_for_direct_reply", True))
 
 
 def first_sentence_max_words() -> int:
