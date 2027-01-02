@@ -364,23 +364,36 @@ bool Function PositionPiperBesidePlayer(Actor akComp, Actor akPlayer, float afNo
         endif
     endif
     float fDist = akPlayer.GetDistance(akComp)
-    if bSameLoc && fDist <= 240.0
+    if bSameLoc && fDist <= 270.0
         return false
     endif
     float fAng = akPlayer.GetAngleZ()
-    akComp.MoveTo(akPlayer, Math.Sin(fAng + 30.0) * 125.0, Math.Cos(fAng + 30.0) * 125.0, 0.0, true)
-    if !akPlayer.HasDirectLOS(akComp)
-        akComp.MoveTo(akPlayer, Math.Sin(fAng - 30.0) * 125.0, Math.Cos(fAng - 30.0) * 125.0, 0.0, true)
+    int iSlot = 1
+    akComp.MoveTo(akPlayer, Math.Sin(fAng + 28.0) * 185.0, Math.Cos(fAng + 28.0) * 185.0, 0.0, true)
+    if !(akPlayer.HasDetectionLOS(akComp) || akPlayer.HasDirectLOS(akComp))
+        iSlot = 2
+        akComp.MoveTo(akPlayer, Math.Sin(fAng - 28.0) * 185.0, Math.Cos(fAng - 28.0) * 185.0, 0.0, true)
     endif
-    if !akPlayer.HasDirectLOS(akComp)
-        akComp.MoveTo(akPlayer, Math.Sin(fAng + 90.0) * 95.0, Math.Cos(fAng + 90.0) * 95.0, 0.0, true)
+    if !(akPlayer.HasDetectionLOS(akComp) || akPlayer.HasDirectLOS(akComp))
+        iSlot = 3
+        akComp.MoveTo(akPlayer, Math.Sin(fAng) * 165.0, Math.Cos(fAng) * 165.0, 0.0, true)
     endif
-    if !akPlayer.HasDirectLOS(akComp)
+    if !(akPlayer.HasDetectionLOS(akComp) || akPlayer.HasDirectLOS(akComp))
+        iSlot = 4
+        akComp.MoveTo(akPlayer, Math.Sin(fAng + 80.0) * 145.0, Math.Cos(fAng + 80.0) * 145.0, 0.0, true)
+    endif
+    if !(akPlayer.HasDetectionLOS(akComp) || akPlayer.HasDirectLOS(akComp))
+        iSlot = 5
+        akComp.MoveTo(akPlayer, Math.Sin(fAng - 80.0) * 145.0, Math.Cos(fAng - 80.0) * 145.0, 0.0, true)
+    endif
+    if !(akPlayer.HasDetectionLOS(akComp) || akPlayer.HasDirectLOS(akComp))
+        iSlot = 6
         akComp.MoveTo(akPlayer, 0.0, 0.0, 0.0, true)
     endif
     Utility.Wait(0.10)
+    bool bHasLos = akPlayer.HasDetectionLOS(akComp) || akPlayer.HasDirectLOS(akComp)
     Debug.OpenUserLog("PiperCompanionBridge")
-    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=teleport_beside prevDist=" + fDist + " newDist=" + akPlayer.GetDistance(akComp) + " los=" + akPlayer.HasDirectLOS(akComp) + " rt=" + afNow)
+    Debug.TraceUser("PiperCompanionBridge", "[PIPER_CINEMATIC] state=teleport_beside slot=" + iSlot + " prevDist=" + fDist + " newDist=" + akPlayer.GetDistance(akComp) + " los=" + bHasLos + " rt=" + afNow)
     return true
 EndFunction
 

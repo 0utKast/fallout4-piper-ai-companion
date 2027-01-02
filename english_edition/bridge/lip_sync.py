@@ -1422,6 +1422,7 @@ class FalloutLipSyncDriver:
         self._last_voice_state_at: float = 0.0
         self._last_menu_poll_at: float = 0.0
         self._scene_start_seq: int = 0
+        self._last_cin_emitted: str = ""
         self._last_staged_fuz: tuple[bytes, float] | None = None
         self.last_build_info: dict = {}
         self.last_ack_info: dict = {}
@@ -1540,6 +1541,8 @@ class FalloutLipSyncDriver:
             self._last_menu_poll_at = 0.0
         if not hasattr(self, "_scene_start_seq"):
             self._scene_start_seq = 0
+        if not hasattr(self, "_last_cin_emitted"):
+            self._last_cin_emitted = ""
         if not getattr(self, "_voice_state_seeded", False):
             self._voice_state_seeded = True
             self._seed_voice_state_offsets()
@@ -1581,6 +1584,9 @@ class FalloutLipSyncDriver:
                 msg = m_cin.group(1).decode("utf-8", errors="replace").strip()
                 if not msg:
                     continue
+                if msg == getattr(self, "_last_cin_emitted", ""):
+                    continue
+                self._last_cin_emitted = msg
                 if "state=scene_start" in msg:
                     self._scene_start_seq = int(getattr(self, "_scene_start_seq", 0)) + 1
                 try:
@@ -1659,6 +1665,9 @@ class FalloutLipSyncDriver:
                         chunk = f.read(sz - start_off)
                     self._parse_voice_states_from_chunk(chunk)
                     self._voice_state_offsets[lp] = sz
+                    last_nl = chunk.rfind(b"\n")
+                    if last_nl != -1:
+                        self._ack_log_offsets[lp] = start_off + last_nl + 1
                     if b"[PIPER_SAY_ACK]" in chunk:
                         m = re.search(rb"\[PIPER_SAY_ACK\]\s*slot=(\d+)", chunk)
                         raw_slot = int(m.group(1)) if m else None

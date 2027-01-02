@@ -2257,7 +2257,7 @@ class SubtitleHUD:
                     tp_cur = bool(cfg_s.get("teleport_for_direct_reply", True))
                     if tp_cur:
                         s_btn_tp_mode.config(
-                            text=" ✨ Teleport Beside Me (> 3.4m) — Recommended ",
+                            text=" ✨ Teleport Beside Me (> 3.8m) — Recommended ",
                             fg="#08110B",
                             bg="#26FF7E",
                         )

@@ -2255,7 +2255,7 @@ class SubtitleHUD:
                     tp_cur = bool(cfg_s.get("teleport_for_direct_reply", True))
                     if tp_cur:
                         s_btn_tp_mode.config(
-                            text=" ✨ Teletransportar a Mi Lado (> 3,4 m) — Recom. ",
+                            text=" ✨ Teletransportar a Mi Lado (> 3,8 m) — Recom. ",
                             fg="#08110B",
                             bg="#26FF7E",
                         )
